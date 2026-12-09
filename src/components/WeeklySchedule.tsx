@@ -127,9 +127,13 @@ export function WeeklySchedule({ items }: { items: AiringItem[] }) {
                         <LocalTime at={it.airingAt} />
                       </p>
                       <p
-                        className={`text-[10px] font-semibold uppercase tracking-wider ${aired ? "text-jade" : "text-gold"}`}
+                        className={`text-[10px] font-semibold uppercase tracking-wider ${!aired ? "text-gold" : it.playable ? "text-jade" : "text-mist/45"}`}
                       >
-                        {aired ? "Aired" : "Upcoming"}
+                        {!aired
+                          ? "Upcoming"
+                          : it.playable
+                            ? "On Yunhai"
+                            : "Not on Yunhai yet"}
                       </p>
                     </div>
                   </Link>

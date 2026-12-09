@@ -9,6 +9,7 @@ import { PosterCard, SectionTitle } from "@/components/ui";
 import { Countdown, LocalTime } from "@/components/time";
 import { BookmarkSlot } from "@/components/account";
 import { RecordView } from "@/components/RecordView";
+import { EpisodeGrid } from "@/components/EpisodeGrid";
 import { accountsEnabled } from "@/lib/supabase/server";
 
 export default function AnimePage(props: PageProps<"/anime/[id]">) {
@@ -34,6 +35,18 @@ async function Detail({
   const cover = m.coverImage.extraLarge || m.coverImage.large;
   const episodes = view.recent;
   const videos = view.episodes;
+  const plan = view.plan;
+  const summary = [
+    `${plan.aired} aired`,
+    `${plan.available} on Yunhai`,
+    plan.upcoming
+      ? `${plan.upcoming} upcoming`
+      : m.nextAiringEpisode
+        ? "more upcoming"
+        : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const recs = m.recommendations.nodes
     .map((n) => n.mediaRecommendation)
     .filter((r) => r !== null);
@@ -41,6 +54,8 @@ async function Detail({
     ["Format", formatOf(m.format)],
     ["Status", statusOf(m.status)],
     ["Episodes", m.episodes ?? "?"],
+    ["Aired", plan.aired],
+    ["On Yunhai", plan.aired ? `${plan.available} / ${plan.aired}` : null],
     ["Duration", m.duration ? `${m.duration} min` : null],
     [
       "Season",
@@ -98,7 +113,7 @@ async function Detail({
               </Link>
             ) : (
               <p className="cut-corner-sm mt-4 border border-white/10 bg-white/[0.04] py-3 text-center text-sm font-semibold text-mist/60">
-                Episodes coming soon
+                {plan.aired > 0 ? "Not available on Yunhai yet" : "Coming soon"}
               </p>
             )}
             <div className="mt-2">
@@ -179,69 +194,63 @@ async function Detail({
 
         <div className="mt-14 grid gap-10 lg:grid-cols-[1fr_340px]">
           <div className="min-w-0 space-y-14">
-            {videos.length > 0 && (
-              <section>
-                <SectionTitle
-                  id="episodes"
-                  glyph="播"
-                  title="Episodes"
-                  sub="Play here · pick a server"
-                />
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  {videos.map((v) => (
-                    <Link
-                      key={v.episode}
-                      href={`/anime/${m.id}/watch/${v.episode}`}
-                      className="group glass overflow-hidden rounded-xl"
-                    >
-                      <div className="relative aspect-video">
-                        {(v.thumbnail ?? m.bannerImage ?? cover) && (
-                          <Image
-                            src={(v.thumbnail ?? m.bannerImage ?? cover)!}
-                            alt=""
-                            fill
-                            sizes="(min-width:768px) 260px, 45vw"
-                            // thumbnails come from several video hosts, so they're shown as-is
-                            unoptimized={Boolean(v.thumbnail)}
-                            className="object-cover transition duration-500 group-hover:scale-105"
-                          />
-                        )}
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent" />
-                        <span className="cut-corner-sm absolute bottom-2 left-2 bg-cinnabar px-2 py-0.5 text-[11px] font-bold text-white">
-                          Ep {v.episode}
-                        </span>
-                        <span className="absolute inset-0 grid place-items-center opacity-0 transition group-hover:opacity-100">
-                          <span className="grid h-11 w-11 place-items-center rounded-full bg-jade/90 text-ink">
-                            ▶
+            <section>
+              <SectionTitle
+                id="episodes"
+                glyph="播"
+                title="Episodes"
+                sub={summary}
+              />
+              <div className="space-y-4">
+                {videos.length > 0 && (
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {videos.map((v) => (
+                      <Link
+                        key={v.episode}
+                        href={`/anime/${m.id}/watch/${v.episode}`}
+                        className="group glass overflow-hidden rounded-xl"
+                      >
+                        <div className="relative aspect-video">
+                          {(v.thumbnail ?? m.bannerImage ?? cover) && (
+                            <Image
+                              src={(v.thumbnail ?? m.bannerImage ?? cover)!}
+                              alt=""
+                              fill
+                              sizes="(min-width:768px) 260px, 45vw"
+                              // thumbnails come from several video hosts, so they're shown as-is
+                              unoptimized={Boolean(v.thumbnail)}
+                              className="object-cover transition duration-500 group-hover:scale-105"
+                            />
+                          )}
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent" />
+                          <span className="cut-corner-sm absolute bottom-2 left-2 bg-cinnabar px-2 py-0.5 text-[11px] font-bold text-white">
+                            Ep {v.episode}
                           </span>
-                        </span>
-                      </div>
-                      <p className="truncate px-2.5 py-2 text-[11px] text-mist/55">
-                        {v.servers} {v.servers === 1 ? "server" : "servers"}
-                      </p>
-                    </Link>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {videos.length === 0 && (
-              <section>
-                <SectionTitle
-                  id="episodes"
-                  glyph="播"
-                  title="Episodes"
-                  sub="Play here"
-                />
-                <div className="glass rounded-2xl p-5 text-sm text-mist/60">
-                  No episodes on Yunhai yet. They&apos;ll appear here as soon as
-                  they&apos;re added
-                  {m.nextAiringEpisode
-                    ? ", and the next one airs soon (see the schedule)."
-                    : "."}
-                </div>
-              </section>
-            )}
+                          <span className="absolute inset-0 grid place-items-center opacity-0 transition group-hover:opacity-100">
+                            <span className="grid h-11 w-11 place-items-center rounded-full bg-jade/90 text-ink">
+                              ▶
+                            </span>
+                          </span>
+                        </div>
+                        <p className="truncate px-2.5 py-2 text-[11px] text-mist/55">
+                          {v.servers} {v.servers === 1 ? "server" : "servers"}
+                        </p>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+                {videos.length === 0 && (
+                  <div className="glass rounded-2xl p-5 text-sm text-mist/60">
+                    {plan.aired > 0
+                      ? `None of the ${plan.aired} aired ${plan.aired === 1 ? "episode is" : "episodes are"} on Yunhai yet. Episodes appear here as soon as an official video is added.`
+                      : "This show hasn't aired yet. Episodes appear here once they air and an official video is added."}
+                  </div>
+                )}
+                {plan.list.length > 0 && (
+                  <EpisodeGrid mediaId={m.id} plan={plan} />
+                )}
+              </div>
+            </section>
 
             {m.trailer?.site === "youtube" && (
               <section>
@@ -319,6 +328,9 @@ async function Detail({
                       ) : (
                         <span className="font-semibold text-white/90">
                           Episode {e.episode}
+                          <span className="ml-2 text-[10px] font-semibold uppercase tracking-wider text-mist/40">
+                            Not on Yunhai yet
+                          </span>
                         </span>
                       )}
                       <span className="text-xs text-mist/50">

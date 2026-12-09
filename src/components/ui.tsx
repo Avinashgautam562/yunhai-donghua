@@ -67,10 +67,13 @@ export function PosterCard({
   caption,
   priority,
   href,
+  badgeMuted,
 }: {
   media: Media;
   href?: string;
   badge?: string;
+  /** Grey badge, e.g. for an episode that aired but can't be played here. */
+  badgeMuted?: boolean;
   caption?: ReactNode;
   priority?: boolean;
 }) {
@@ -108,7 +111,9 @@ export function PosterCard({
           </span>
         )}
         {badge && (
-          <span className="cut-corner-sm absolute bottom-2 left-2 bg-cinnabar px-2 py-1 text-[11px] font-bold text-white shadow-lg">
+          <span
+            className={`cut-corner-sm absolute bottom-2 left-2 px-2 py-1 text-[11px] font-bold shadow-lg ${badgeMuted ? "bg-black/70 text-mist/80 backdrop-blur" : "bg-cinnabar text-white"}`}
+          >
             {badge}
           </span>
         )}

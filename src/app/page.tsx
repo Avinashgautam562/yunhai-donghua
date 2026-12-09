@@ -28,7 +28,7 @@ export default async function Home() {
               id="latest"
               glyph="新"
               title="Latest Release"
-              sub="Newest episodes that aired"
+              sub="Newest episodes that aired · ▶ plays on Yunhai"
               action={
                 <Link
                   href="/search"
@@ -45,12 +45,31 @@ export default async function Home() {
                   media={a.media}
                   priority={i < 4}
                   badge={a.playable ? `▶ Ep ${a.episode}` : `Ep ${a.episode}`}
+                  badgeMuted={!a.playable}
                   href={
                     a.playable
                       ? `/anime/${a.media.id}/watch/${a.episode}`
                       : undefined
                   }
-                  caption={<TimeAgo at={a.airingAt} />}
+                  caption={
+                    a.playable ? (
+                      <>
+                        <span className="font-semibold text-jade">
+                          On Yunhai
+                        </span>{" "}
+                        · <TimeAgo at={a.airingAt} />
+                      </>
+                    ) : (
+                      <>
+                        <span>
+                          Aired <TimeAgo at={a.airingAt} />
+                        </span>
+                        <span className="block font-semibold text-mist/40">
+                          Not on Yunhai yet
+                        </span>
+                      </>
+                    )
+                  }
                 />
               ))}
             </div>

@@ -125,6 +125,107 @@ export async function getHomeView() {
   };
 }
 
+/** Where an episode stands on Yunhai. */
+export type Availability = "available" | "aired" | "upcoming";
+
+export type PlannedEpisode = {
+  episode: number;
+  status: Availability;
+  /** Air time when known (AniList keeps the most recent ones; manual schedules know them all). */
+  airingAt: number | null;
+};
+
+export type EpisodePlan = {
+  /** Newest first: upcoming, then aired (available or not). */
+  list: PlannedEpisode[];
+  /** Episodes that have aired, in the site's numbering. */
+  aired: number;
+  /** Aired episodes with at least one active video on Yunhai. */
+  available: number;
+  /** Episodes still to air, when the total is known; null when AniList doesn't know the total. */
+  upcoming: number | null;
+  total: number | null;
+};
+
+const MAX_LISTED = 500;
+
+/**
+ * Aired / available / upcoming episodes for one show, from AniList (or the admin's manual schedule)
+ * plus the active rows in episode_sources. Nothing is invented: an episode is "available" only when
+ * a video exists, and "aired" only when AniList or the schedule says it has aired (or a video exists).
+ */
+function planEpisodes(
+  media: Media & { recentEpisodes: { episode: number; airingAt: number }[] },
+  store: Store,
+  index: Index,
+  now: number,
+): EpisodePlan {
+  const id = media.id;
+  const settings = store.shows[id] ?? {};
+  const offset = settings.offset ?? 0;
+  const first = Math.max(1, 1 + offset);
+  const dates = new Map<number, number>();
+  let lastAired = 0;
+
+  if (settings.schedule) {
+    const s = settings.schedule;
+    const step = s.intervalDays * DAY;
+    lastAired = s.anchorEpisode + Math.floor((now - s.anchorAt) / step);
+    for (const e of expandSchedule(s, now - 60 * step, now + 2 * step))
+      dates.set(e.episode, e.airingAt);
+  } else {
+    for (const e of media.recentEpisodes)
+      dates.set(displayEpisode(store, id, e.episode), e.airingAt);
+    if (media.status === "FINISHED" && media.episodes)
+      lastAired = displayEpisode(store, id, media.episodes);
+    else if (media.recentEpisodes.length)
+      lastAired = displayEpisode(store, id, media.recentEpisodes[0].episode);
+    else if (media.nextAiringEpisode)
+      lastAired = displayEpisode(
+        store,
+        id,
+        media.nextAiringEpisode.episode - 1,
+      );
+  }
+
+  const videos = new Set((index[id] ?? []).map((e) => e.episode));
+  // a video can only exist for an episode that has aired, even if AniList lags behind
+  lastAired = Math.max(lastAired, ...videos, 0);
+
+  const next = nextFor(media, store, now);
+  if (next) dates.set(next.episode, next.airingAt);
+  const total = media.episodes
+    ? Math.max(displayEpisode(store, id, media.episodes), lastAired)
+    : null;
+  const lastListed = Math.max(total ?? 0, next?.episode ?? 0, lastAired);
+
+  const numbers = new Set<number>(videos);
+  for (let n = lastListed; n >= first && numbers.size < MAX_LISTED; n--)
+    numbers.add(n);
+  const list = [...numbers]
+    .sort((a, b) => b - a)
+    .map((episode): PlannedEpisode => ({
+      episode,
+      status: videos.has(episode)
+        ? "available"
+        : episode <= lastAired
+          ? "aired"
+          : "upcoming",
+      airingAt: dates.get(episode) ?? null,
+    }));
+
+  const aired =
+    Math.max(0, lastAired - first + 1) +
+    [...videos].filter((v) => v < first).length;
+  return {
+    list,
+    aired,
+    available: videos.size,
+    upcoming: total !== null ? Math.max(0, total - lastAired) : null,
+    total,
+  };
+}
+
 export async function getShowView(id: number) {
   "use cache";
   cacheTag(STORE_TAG, SOURCES_TAG);
@@ -157,6 +258,7 @@ export async function getShowView(id: number) {
     media: withNext(media, store, now),
     recent: recent.map((e) => ({ ...e, playable: has(index, id, e.episode) })),
     episodes,
+    plan: planEpisodes(media, store, index, now),
   };
 }
 
