@@ -1,69 +1,154 @@
 import Image from "next/image";
+import Link from "next/link";
+import { GENRES } from "@/lib/anilist";
+import { getHomeView } from "@/lib/views";
+import { statusOf, titleOf } from "@/lib/format";
+import { Hero } from "@/components/Hero";
+import { WeeklySchedule } from "@/components/WeeklySchedule";
+import { Rankings } from "@/components/Rankings";
+import { PosterCard, SectionTitle } from "@/components/ui";
+import { TimeAgo } from "@/components/time";
+import { ContinueWatching } from "@/components/ContinueWatching";
+import { Suspense } from "react";
 
-export default function Home() {
+export default async function Home() {
+  const data = await getHomeView();
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+    <main>
+      <Hero slides={data.hero} />
+
+      <div className="mx-auto mt-12 grid max-w-[1320px] gap-10 px-3 sm:px-6 lg:grid-cols-[1fr_340px]">
+        <div className="min-w-0 space-y-14">
+          <Suspense fallback={null}>
+            <ContinueWatching />
+          </Suspense>
+          <section>
+            <SectionTitle
+              id="latest"
+              glyph="新"
+              title="Latest Release"
+              sub="Newest episodes that aired"
+              action={
+                <Link
+                  href="/search"
+                  className="shrink-0 text-xs font-semibold uppercase tracking-wider text-jade hover:text-white"
+                >
+                  Browse all →
+                </Link>
+              }
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4">
+              {data.latest.map((a, i) => (
+                <PosterCard
+                  key={a.media.id}
+                  media={a.media}
+                  priority={i < 4}
+                  badge={a.playable ? `▶ Ep ${a.episode}` : `Ep ${a.episode}`}
+                  href={
+                    a.playable
+                      ? `/anime/${a.media.id}/watch/${a.episode}`
+                      : undefined
+                  }
+                  caption={<TimeAgo at={a.airingAt} />}
+                />
+              ))}
+            </div>
+          </section>
+
+          <section>
+            <SectionTitle
+              id="schedule"
+              glyph="期"
+              title="Weekly Schedule"
+              sub="Upcoming and aired this week"
+            />
+            <WeeklySchedule items={data.schedule} />
+          </section>
+
+          <section>
+            <SectionTitle
+              glyph="热"
+              title="Trending Now"
+              sub="What everyone is watching"
+            />
+            <div className="scrollbar-none -mx-3 flex snap-x gap-4 overflow-x-auto px-3 pb-2">
+              {data.trending.map((m) => (
+                <div
+                  key={m.id}
+                  className="w-[150px] shrink-0 snap-start sm:w-[170px]"
+                >
+                  <PosterCard media={m} caption={statusOf(m.status)} />
+                </div>
+              ))}
+            </div>
+          </section>
         </div>
-      </main>
-    </div>
+
+        <aside className="space-y-10">
+          <section>
+            <SectionTitle id="rankings" glyph="榜" title="Rankings" />
+            <Rankings
+              tabs={[
+                { label: "Trending", items: data.trending },
+                { label: "Top rated", items: data.topRated },
+                { label: "All time", items: data.allTime },
+              ]}
+            />
+          </section>
+
+          <section>
+            <SectionTitle glyph="初" title="New Series" />
+            <div className="glass space-y-1 rounded-2xl p-3">
+              {data.fresh.map((m) => (
+                <Link
+                  key={m.id}
+                  href={`/anime/${m.id}`}
+                  className="group flex gap-3 rounded-xl p-1.5 transition hover:bg-white/[0.05]"
+                >
+                  <div className="cut-corner-sm relative h-[64px] w-[46px] shrink-0 overflow-hidden">
+                    {m.coverImage.large && (
+                      <Image
+                        src={m.coverImage.large}
+                        alt=""
+                        fill
+                        sizes="46px"
+                        className="object-cover"
+                      />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="line-clamp-2 text-[13px] font-semibold text-white/90 group-hover:text-jade">
+                      {titleOf(m)}
+                    </p>
+                    <p className="text-[11px] text-mist/50">
+                      {m.genres.slice(0, 3).join(" · ")}
+                    </p>
+                    <p className="text-[11px] text-gold/80">
+                      {m.studios.nodes[0]?.name}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+
+          <section>
+            <SectionTitle glyph="类" title="Genres" />
+            <div className="glass flex flex-wrap gap-2 rounded-2xl p-4">
+              {GENRES.map((g) => (
+                <Link
+                  key={g}
+                  href={`/search?genre=${encodeURIComponent(g)}`}
+                  className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-mist/80 transition hover:border-jade/50 hover:text-jade"
+                >
+                  {g}
+                </Link>
+              ))}
+            </div>
+          </section>
+        </aside>
+      </div>
+    </main>
   );
 }

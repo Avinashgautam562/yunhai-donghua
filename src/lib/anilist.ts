@@ -1,0 +1,344 @@
+import { cacheLife } from "next/cache";
+
+const ENDPOINT = "https://graphql.anilist.co";
+
+export type Media = {
+  id: number;
+  title: {
+    romaji: string | null;
+    english: string | null;
+    native: string | null;
+  };
+  coverImage: {
+    extraLarge: string | null;
+    large: string | null;
+    color: string | null;
+  };
+  bannerImage: string | null;
+  genres: string[];
+  averageScore: number | null;
+  popularity: number | null;
+  episodes: number | null;
+  status: string | null;
+  format: string | null;
+  season: string | null;
+  seasonYear: number | null;
+  studios: { nodes: { name: string }[] };
+  nextAiringEpisode: { episode: number; airingAt: number } | null;
+  description: string | null;
+};
+
+export type AiringItem = { episode: number; airingAt: number; media: Media };
+
+export type MediaDetail = Media & {
+  startDate: { year: number | null; month: number | null; day: number | null };
+  duration: number | null;
+  source: string | null;
+  trailer: { id: string; site: string } | null;
+  externalLinks: {
+    url: string;
+    site: string;
+    type: string;
+    language: string | null;
+    color: string | null;
+  }[];
+  characters: {
+    edges: {
+      role: string;
+      node: {
+        id: number;
+        name: { full: string; native: string | null };
+        image: { large: string | null };
+      };
+    }[];
+  };
+  recommendations: { nodes: { mediaRecommendation: Media | null }[] };
+};
+
+const MEDIA_FIELDS = `
+  id
+  title { romaji english native }
+  coverImage { extraLarge large color }
+  bannerImage
+  genres
+  averageScore
+  popularity
+  episodes
+  status
+  format
+  season
+  seasonYear
+  studios(isMain: true) { nodes { name } }
+  nextAiringEpisode { episode airingAt }
+  description(asHtml: false)
+`;
+
+export async function gql<T>(
+  query: string,
+  variables: Record<string, unknown> = {},
+): Promise<T> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ query, variables }),
+    });
+    if (res.status === 429) {
+      const wait = Number(res.headers.get("Retry-After") ?? "2");
+      await new Promise((r) => setTimeout(r, Math.min(wait, 10) * 1000));
+      continue;
+    }
+    const json = await res.json();
+    if (!res.ok || json.errors) {
+      throw new Error(
+        `AniList error ${res.status}: ${JSON.stringify(json.errors ?? json)}`,
+      );
+    }
+    return json.data as T;
+  }
+  throw new Error("AniList rate limit: gave up after retries");
+}
+
+/** Everything the homepage needs, refreshed hourly. */
+export async function getHomeData() {
+  "use cache";
+  cacheLife("hours");
+
+  const base = `type: ANIME, countryOfOrigin: "CN", isAdult: false`;
+  const lists = await gql<{
+    trending: { media: Media[] };
+    topRated: { media: Media[] };
+    allTime: { media: Media[] };
+    fresh: { media: Media[] };
+  }>(`{
+    trending: Page(perPage: 12) { media(${base}, sort: TRENDING_DESC) { ${MEDIA_FIELDS} } }
+    topRated: Page(perPage: 10) { media(${base}, sort: SCORE_DESC, popularity_greater: 3000) { ${MEDIA_FIELDS} } }
+    allTime: Page(perPage: 10) { media(${base}, sort: POPULARITY_DESC) { ${MEDIA_FIELDS} } }
+    fresh: Page(perPage: 6) { media(${base}, status: RELEASING, sort: START_DATE_DESC) { ${MEDIA_FIELDS} } }
+  }`);
+
+  // Every airing donghua, not just one page of 50 (AniList's per-page cap), so none drop off quietly.
+  type Releasing = Pick<
+    Media,
+    "id" | "title" | "coverImage" | "nextAiringEpisode" | "episodes"
+  >;
+  const releasing: Releasing[] = [];
+  for (let page = 1; page <= 4; page++) {
+    const data = await gql<{
+      Page: { pageInfo: { hasNextPage: boolean }; media: Releasing[] };
+    }>(
+      `query ($page: Int) {
+        Page(page: $page, perPage: 50) {
+          pageInfo { hasNextPage }
+          media(${base}, status: RELEASING, sort: POPULARITY_DESC) {
+            id episodes title { romaji english native } coverImage { large extraLarge color } nextAiringEpisode { episode airingAt }
+          }
+        }
+      }`,
+      { page },
+    );
+    releasing.push(...data.Page.media);
+    if (!data.Page.pageInfo.hasNextPage) break;
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const ids = releasing.map((m) => m.id);
+  const airing: AiringItem[] = [];
+  for (let page = 1; page <= 6; page++) {
+    const data = await gql<{
+      Page: {
+        pageInfo: { hasNextPage: boolean };
+        airingSchedules: AiringItem[];
+      };
+    }>(
+      `query ($ids: [Int], $from: Int, $to: Int, $page: Int) {
+        Page(page: $page, perPage: 50) {
+          pageInfo { hasNextPage }
+          airingSchedules(mediaId_in: $ids, airingAt_greater: $from, airingAt_lesser: $to, sort: TIME) {
+            episode airingAt media { ${MEDIA_FIELDS} }
+          }
+        }
+      }`,
+      { ids, from: now - 10 * 86400, to: now + 9 * 86400, page },
+    );
+    airing.push(...data.Page.airingSchedules);
+    if (!data.Page.pageInfo.hasNextPage) break;
+  }
+
+  // Latest release: the newest aired episode of each show.
+  const seen = new Set<number>();
+  const latest = airing
+    .filter((a) => a.airingAt <= now)
+    .sort((a, b) => b.airingAt - a.airingAt)
+    .filter((a) =>
+      seen.has(a.media.id) ? false : (seen.add(a.media.id), true),
+    )
+    .slice(0, 16);
+
+  const hero = lists.trending.media.filter((m) => m.bannerImage).slice(0, 6);
+
+  return {
+    fetchedAt: now,
+    hero,
+    latest,
+    schedule: airing,
+    trending: lists.trending.media.slice(0, 10),
+    topRated: lists.topRated.media,
+    allTime: lists.allTime.media,
+    fresh: lists.fresh.media,
+    releasing,
+  };
+}
+
+export async function getMedia(id: number) {
+  "use cache";
+  cacheLife("hours");
+
+  const data = await gql<{
+    Media: MediaDetail | null;
+    aired: { airingSchedules: { episode: number; airingAt: number }[] };
+  }>(
+    `query ($id: Int) {
+      aired: Page(perPage: 12) {
+        airingSchedules(mediaId: $id, notYetAired: false, sort: EPISODE_DESC) { episode airingAt }
+      }
+      Media(id: $id, type: ANIME) {
+        ${MEDIA_FIELDS}
+        startDate { year month day }
+        duration
+        source
+        trailer { id site }
+        externalLinks { url site type language color }
+        characters(sort: [ROLE, FAVOURITES_DESC], perPage: 8) {
+          edges { role node { id name { full native } image { large } } }
+        }
+        recommendations(sort: RATING_DESC, perPage: 6) {
+          nodes { mediaRecommendation { ${MEDIA_FIELDS} } }
+        }
+      }
+    }`,
+    { id },
+  );
+  if (!data.Media) return null;
+  return { ...data.Media, recentEpisodes: data.aired.airingSchedules };
+}
+
+export async function searchMedia(q: string, genre: string) {
+  "use cache";
+  cacheLife("hours");
+
+  const data = await gql<{ Page: { media: Media[] } }>(
+    `query ($q: String, $genre: String) {
+      Page(perPage: 36) {
+        media(type: ANIME, countryOfOrigin: "CN", isAdult: false, search: $q, genre: $genre,
+              sort: ${q ? "SEARCH_MATCH" : "POPULARITY_DESC"}) { ${MEDIA_FIELDS} }
+      }
+    }`,
+    { q: q || undefined, genre: genre || undefined },
+  );
+  return data.Page.media;
+}
+
+export const GENRES = [
+  "Action",
+  "Adventure",
+  "Comedy",
+  "Drama",
+  "Fantasy",
+  "Mystery",
+  "Romance",
+  "Sci-Fi",
+  "Slice of Life",
+  "Supernatural",
+  "Mahou Shoujo",
+  "Psychological",
+];
+
+/** Full media objects for a list of ids, any length (AniList returns at most 50 per request). */
+export async function getMediaBatch(ids: number[]): Promise<Media[]> {
+  "use cache";
+  cacheLife("hours");
+  const unique = [...new Set(ids)];
+  const chunks: number[][] = [];
+  for (let i = 0; i < unique.length; i += 50)
+    chunks.push(unique.slice(i, i + 50));
+  const pages = await Promise.all(
+    chunks.map((c) =>
+      gql<{ Page: { media: Media[] } }>(
+        `query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ANIME) { ${MEDIA_FIELDS} } } }`,
+        { ids: c },
+      ),
+    ),
+  );
+  return pages.flatMap((p) => p.Page.media);
+}
+
+export type AvatarChoice = {
+  id: number;
+  name: string;
+  native: string | null;
+  image: string;
+};
+export type AvatarGroup = {
+  mediaId: number;
+  show: string;
+  characters: AvatarChoice[];
+};
+
+/** Profile avatars: the most-loved characters of the most popular donghua. Refreshed daily. */
+export async function getAvatarCatalog(): Promise<AvatarGroup[]> {
+  "use cache";
+  cacheLife("days");
+  type R = {
+    Page: {
+      media: {
+        id: number;
+        title: { english: string | null; romaji: string };
+        characters: {
+          nodes: {
+            id: number;
+            name: { full: string; native: string | null };
+            image: { large: string | null };
+          }[];
+        };
+      }[];
+    };
+  };
+  const data = await gql<R>(`
+    query {
+      Page(perPage: 24) {
+        media(type: ANIME, countryOfOrigin: "CN", sort: POPULARITY_DESC, isAdult: false) {
+          id
+          title { english romaji }
+          characters(sort: FAVOURITES_DESC, perPage: 6) {
+            nodes { id name { full native } image { large } }
+          }
+        }
+      }
+    }`);
+  const seen = new Set<number>();
+  return data.Page.media
+    .map((m) => ({
+      mediaId: m.id,
+      show: m.title.english ?? m.title.romaji,
+      characters: m.characters.nodes
+        .filter(
+          (c) =>
+            c.image.large &&
+            !c.image.large.includes("/default.") &&
+            !/^(narrator|unknown|x)$/i.test(c.name.full.trim()) &&
+            !seen.has(c.id) &&
+            seen.add(c.id),
+        )
+        .map((c) => ({
+          id: c.id,
+          name: c.name.full,
+          native: c.name.native,
+          image: c.image.large!,
+        })),
+    }))
+    .filter((g) => g.characters.length >= 2);
+}

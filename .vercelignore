@@ -1,0 +1,6 @@
+# never upload secrets or local data to Vercel (settings go in the Vercel dashboard / CLI env)
+.env*
+/data/
+.next
+node_modules
+tsconfig.tsbuildinfo

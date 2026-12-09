@@ -1,0 +1,522 @@
+"use client";
+
+import { useActionState, useState } from "react";
+import {
+  PROVIDER_META,
+  PROVIDERS,
+  type ProviderId,
+} from "@/lib/providers/meta";
+import {
+  addSource,
+  login,
+  saveOffset,
+  saveSchedule,
+  updateSource,
+  type FormState,
+  type SourceFormState,
+  deleteUser,
+  runImportNow,
+  approveImport,
+} from "./actions";
+
+export const inputCls =
+  "w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none transition placeholder:text-mist/35 focus:border-jade/60";
+/** Same look as inputCls, but sized by the caller (for inline rows). */
+const rowInputCls = inputCls.replace("w-full ", "");
+export const btnCls =
+  "cut-corner-sm bg-jade px-4 py-2 text-sm font-bold text-ink transition hover:bg-white disabled:opacity-50";
+
+function Message({ state }: { state: FormState }) {
+  if (!state) return null;
+  return (
+    <p
+      role="status"
+      className={`text-sm ${state.error ? "text-cinnabar" : "text-jade"}`}
+    >
+      {state.error ?? state.ok}
+    </p>
+  );
+}
+
+function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="block space-y-1.5">
+      <span className="text-[11px] font-semibold uppercase tracking-wider text-mist/60">
+        {label}
+      </span>
+      {children}
+      {hint && <span className="block text-[11px] text-mist/40">{hint}</span>}
+    </label>
+  );
+}
+
+export function LoginForm() {
+  const [state, action, pending] = useActionState(login, null);
+  return (
+    <form action={action} className="space-y-4">
+      <Field label="Password">
+        <input
+          name="password"
+          type="password"
+          required
+          autoFocus
+          autoComplete="current-password"
+          className={inputCls}
+        />
+      </Field>
+      <button className={`${btnCls} w-full`} disabled={pending}>
+        {pending ? "Checking…" : "Sign in"}
+      </button>
+      <Message state={state} />
+    </form>
+  );
+}
+
+export function ScheduleForm({
+  id,
+  defaults,
+}: {
+  id: number;
+  defaults: { episode?: number; airsAt?: string; interval?: number };
+}) {
+  const [state, action, pending] = useActionState(saveSchedule, null);
+  return (
+    <form action={action} className="space-y-4">
+      <input type="hidden" name="id" value={id} />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label="Next episode #" hint="As numbered on this site">
+          <input
+            name="episode"
+            type="number"
+            min={1}
+            required
+            defaultValue={defaults.episode}
+            className={inputCls}
+          />
+        </Field>
+        <Field label="Airs at (China time, UTC+8)" hint="Official release time">
+          <input
+            name="airsAt"
+            type="datetime-local"
+            required
+            defaultValue={defaults.airsAt}
+            className={inputCls}
+          />
+        </Field>
+        <Field label="Repeats every" hint="Days between episodes">
+          <select
+            name="interval"
+            defaultValue={defaults.interval ?? 7}
+            className={inputCls}
+          >
+            <option value={7}>7 days (weekly)</option>
+            <option value={3}>3 days</option>
+            <option value={14}>14 days</option>
+            <option value={1}>Daily</option>
+          </select>
+        </Field>
+      </div>
+      <div className="flex items-center gap-4">
+        <button className={btnCls} disabled={pending}>
+          {pending ? "Saving…" : "Save schedule"}
+        </button>
+        <Message state={state} />
+      </div>
+    </form>
+  );
+}
+
+export function OffsetForm({ id, offset }: { id: number; offset: number }) {
+  const [state, action, pending] = useActionState(saveOffset, null);
+  return (
+    <form action={action} className="flex flex-wrap items-end gap-4">
+      <input type="hidden" name="id" value={id} />
+      <div className="w-40">
+        <Field label="Add to episode #">
+          <input
+            name="offset"
+            type="number"
+            defaultValue={offset}
+            className={inputCls}
+          />
+        </Field>
+      </div>
+      <button className={btnCls} disabled={pending}>
+        {pending ? "Saving…" : "Save"}
+      </button>
+      <Message state={state} />
+    </form>
+  );
+}
+
+const LANGUAGES = [
+  "Chinese · English sub",
+  "Chinese · Indonesian sub",
+  "Chinese · Hindi sub",
+  "Chinese · Spanish sub",
+  "Chinese (no subs)",
+  "English dub",
+  "Hindi dub",
+];
+const QUALITIES = ["4K", "1080p", "720p", "480p", "360p"];
+
+function Lists() {
+  return (
+    <>
+      <datalist id="languages">
+        {LANGUAGES.map((l) => (
+          <option key={l} value={l} />
+        ))}
+      </datalist>
+      <datalist id="qualities">
+        {QUALITIES.map((q) => (
+          <option key={q} value={q} />
+        ))}
+      </datalist>
+    </>
+  );
+}
+
+function SourceMessage({ state }: { state: SourceFormState }) {
+  if (!state) return null;
+  return (
+    <div role="status" className="space-y-1">
+      <p className={`text-sm ${state.error ? "text-cinnabar" : "text-jade"}`}>
+        {state.error ?? state.ok}
+      </p>
+      {state.warning && <p className="text-sm text-gold">⚠ {state.warning}</p>}
+    </div>
+  );
+}
+
+export function AddSourceForm({
+  id,
+  suggestedEpisode,
+  selfHosted,
+}: {
+  id: number;
+  suggestedEpisode?: number;
+  /** Media hosts allowed for HLS/MP4; empty = self-hosted switched off. */
+  selfHosted: string[];
+}) {
+  const [state, action, pending] = useActionState(addSource, null);
+  const [provider, setProvider] = useState<ProviderId>("youtube");
+  const meta = PROVIDER_META[provider];
+  const blocked = meta.kind === "video" && !selfHosted.length;
+
+  return (
+    <form
+      action={action}
+      // A finished action resets the form, which would put the menu back on YouTube while the link hint
+      // (and our state) still say another provider. The reset event fires before values reset, so restore after.
+      onReset={(e) => {
+        const select = e.currentTarget.elements.namedItem(
+          "provider",
+        ) as HTMLSelectElement | null;
+        setTimeout(() => {
+          if (select) select.value = provider;
+        });
+      }}
+      className="space-y-4"
+    >
+      <Lists />
+      <input type="hidden" name="id" value={id} />
+      <div className="grid gap-4 sm:grid-cols-[110px_200px_1fr]">
+        <Field label="Episode #">
+          <input
+            name="episode"
+            type="number"
+            min={1}
+            required
+            defaultValue={suggestedEpisode}
+            className={inputCls}
+          />
+        </Field>
+        <Field label="Provider">
+          <select
+            name="provider"
+            // uncontrolled with a default that follows the choice: after a save resets the form,
+            // the menu stays on the provider you were adding (matching the link hint below)
+            defaultValue={provider}
+            onChange={(e) => setProvider(e.target.value as ProviderId)}
+            className={inputCls}
+          >
+            {PROVIDERS.map((p) => (
+              <option key={p} value={p}>
+                {PROVIDER_META[p].name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Video link" hint={meta.notes}>
+          <input
+            name="url"
+            required
+            placeholder={meta.inputHint}
+            className={inputCls}
+          />
+        </Field>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-4">
+        <Field label="Language">
+          <input
+            name="language"
+            list="languages"
+            defaultValue={LANGUAGES[0]}
+            maxLength={40}
+            className={inputCls}
+          />
+        </Field>
+        <Field label="Quality">
+          <input
+            name="quality"
+            list="qualities"
+            placeholder="1080p"
+            maxLength={20}
+            className={inputCls}
+          />
+        </Field>
+        <Field label="Label" hint="Blank = Server 1, 2…">
+          <input
+            name="label"
+            placeholder="e.g. Fast"
+            maxLength={40}
+            className={inputCls}
+          />
+        </Field>
+        <Field label="Order" hint="Lower shows first">
+          <input
+            name="sort_order"
+            type="number"
+            defaultValue={0}
+            className={inputCls}
+          />
+        </Field>
+      </div>
+      <div className="flex flex-wrap items-center gap-5 text-sm text-mist/80">
+        {/* OK.ru can't be verified automatically, so it starts switched off for a human to check */}
+        <label key={provider} className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            name="is_active"
+            defaultChecked={provider !== "okru"}
+            className="accent-jade"
+          />{" "}
+          Active
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" name="is_default" className="accent-jade" />{" "}
+          Default server for this episode
+        </label>
+      </div>
+      {blocked && (
+        <p className="text-sm text-gold">
+          Self-hosted video is off. Set SELF_HOSTED_MEDIA_HOSTS to the host(s)
+          you serve your own licensed files from.
+        </p>
+      )}
+      <div className="flex items-center gap-4">
+        <button className={btnCls} disabled={pending || blocked}>
+          {pending ? "Checking video…" : "Add source"}
+        </button>
+        <SourceMessage state={state} />
+      </div>
+    </form>
+  );
+}
+
+export function EditSourceForm({
+  source,
+}: {
+  source: {
+    id: string;
+    label: string | null;
+    language: string;
+    quality: string | null;
+    sort_order: number;
+  };
+}) {
+  const [state, action, pending] = useActionState(updateSource, null);
+  return (
+    <form action={action} className="flex flex-wrap items-end gap-2">
+      <input type="hidden" name="source" value={source.id} />
+      <input
+        name="label"
+        defaultValue={source.label ?? ""}
+        placeholder="Label"
+        maxLength={40}
+        aria-label="Label"
+        className={`${rowInputCls} w-28`}
+      />
+      <input
+        name="language"
+        list="languages"
+        defaultValue={source.language}
+        maxLength={40}
+        aria-label="Language"
+        className={`${rowInputCls} w-48`}
+      />
+      <input
+        name="quality"
+        list="qualities"
+        defaultValue={source.quality ?? ""}
+        placeholder="Quality"
+        maxLength={20}
+        aria-label="Quality"
+        className={`${rowInputCls} w-24`}
+      />
+      <input
+        name="sort_order"
+        type="number"
+        defaultValue={source.sort_order}
+        aria-label="Order"
+        className={`${rowInputCls} w-20`}
+      />
+      <button
+        className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-white hover:bg-white/10"
+        disabled={pending}
+      >
+        {pending ? "…" : "Save"}
+      </button>
+      {state && (
+        <span
+          className={`text-xs ${state.error ? "text-cinnabar" : "text-jade"}`}
+        >
+          {state.error ?? state.ok}
+        </span>
+      )}
+    </form>
+  );
+}
+
+/** Deleting an account can't be undone, so the admin must type its email first. */
+export function DeleteUserForm({
+  userId,
+  email,
+}: {
+  userId: string;
+  email: string;
+}) {
+  const [state, action, pending] = useActionState(deleteUser, null);
+  return (
+    <form
+      action={action}
+      className="rounded-xl border border-cinnabar/30 bg-cinnabar/[0.06] p-4"
+    >
+      <input type="hidden" name="user" value={userId} />
+      <p className="text-sm font-semibold text-cinnabar">Delete account</p>
+      <p className="mt-1 text-sm text-mist/60">
+        Removes the account with its list and history. This can&apos;t be
+        undone. Type <span className="text-white">{email}</span> to confirm.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <input
+          name="confirm"
+          autoComplete="off"
+          placeholder={email}
+          className={`${inputCls} max-w-sm`}
+        />
+        <button
+          disabled={pending}
+          className="rounded-lg bg-cinnabar px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+        >
+          {pending ? "Deleting…" : "Delete forever"}
+        </button>
+      </div>
+      {state?.error && (
+        <p className="mt-2 text-sm text-cinnabar">{state.error}</p>
+      )}
+    </form>
+  );
+}
+
+export function RunImportButton() {
+  const [state, action, pending] = useActionState(runImportNow, null);
+  return (
+    <form action={action} className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <button
+          name="recheck"
+          value="0"
+          disabled={pending}
+          className="cut-corner-sm bg-jade px-4 py-2 text-sm font-bold text-ink disabled:opacity-60"
+        >
+          {pending ? "Importing…" : "Run import now"}
+        </button>
+        <button
+          name="recheck"
+          value="1"
+          disabled={pending}
+          title="Also re-match every upload waiting for review against AniList. Takes several minutes."
+          className="rounded-lg border border-white/15 px-3 py-2 text-xs text-mist/70 hover:text-white disabled:opacity-60"
+        >
+          + re-check review list (slow)
+        </button>
+      </div>
+      {state?.ok && <p className="text-sm text-jade">{state.ok}</p>}
+      {state?.error && <p className="text-sm text-gold">{state.error}</p>}
+    </form>
+  );
+}
+
+export function ApproveImportForm({
+  videoId,
+  show,
+  episode,
+  name,
+}: {
+  videoId: string;
+  show?: number;
+  episode?: number;
+  name?: string;
+}) {
+  const [state, action, pending] = useActionState(approveImport, null);
+  if (state?.ok) return <p className="text-sm text-jade">{state.ok}</p>;
+  return (
+    <form action={action} className="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="video" value={videoId} />
+      <input
+        name="show"
+        defaultValue={show ?? ""}
+        placeholder="AniList id or link"
+        className={`${rowInputCls} w-40`}
+      />
+      <input
+        name="episode"
+        type="number"
+        min={1}
+        defaultValue={episode ?? ""}
+        placeholder="Ep"
+        className={`${rowInputCls} w-20`}
+      />
+      {name && (
+        <label className="flex items-center gap-1.5 text-xs text-mist/60">
+          <input
+            type="checkbox"
+            name="remember"
+            defaultChecked
+            className="accent-jade"
+          />
+          Always use this show for 《{name}》
+        </label>
+      )}
+      <button
+        disabled={pending}
+        className="rounded-lg bg-jade px-3 py-1.5 text-xs font-bold text-ink disabled:opacity-60"
+      >
+        {pending ? "Adding…" : "Approve"}
+      </button>
+      {state?.error && (
+        <p className="w-full text-xs text-gold">{state.error}</p>
+      )}
+    </form>
+  );
+}

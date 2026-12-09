@@ -1,0 +1,190 @@
+import "server-only";
+import { createClient as createSupabase } from "@supabase/supabase-js";
+import { cacheLife, cacheTag } from "next/cache";
+import { availability } from "./providers";
+import {
+  PROVIDER_META,
+  type PlayableSource,
+  type ProviderId,
+} from "./providers/meta";
+
+/**
+ * Episode video sources, stored in Supabase (table episode_sources).
+ * - Viewers: read with the publishable key, so Row Level Security only shows ACTIVE sources. Cached; admin edits
+ *   call updateTag(SOURCES_TAG).
+ * - Admin panel: reads and writes with the secret key (server only, never sent to the browser).
+ */
+
+export const SOURCES_TAG = "sources";
+
+const URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const PUBLIC_KEY =
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ??
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const SECRET_KEY =
+  process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+export const sourcesEnabled = Boolean(URL && PUBLIC_KEY);
+export const sourcesAdminEnabled = Boolean(URL && SECRET_KEY);
+
+const noSession = {
+  auth: {
+    persistSession: false,
+    autoRefreshToken: false,
+    detectSessionInUrl: false,
+  },
+};
+const publicDb = () => createSupabase(URL!, PUBLIC_KEY!, noSession);
+export const adminDb = () => {
+  if (!sourcesAdminEnabled) throw new Error("SUPABASE_SECRET_KEY is not set");
+  return createSupabase(URL!, SECRET_KEY!, noSession);
+};
+
+export type SourceRow = {
+  id: string;
+  media_id: number;
+  episode: number;
+  provider: ProviderId;
+  video_id: string;
+  embed_url: string;
+  label: string | null;
+  language: string;
+  quality: string | null;
+  is_active: boolean;
+  is_default: boolean;
+  sort_order: number;
+  title: string | null;
+  uploader: string | null;
+  uploader_url: string | null;
+  thumbnail: string | null;
+  created_at: string;
+};
+
+export type EpisodeSummary = {
+  episode: number;
+  servers: number;
+  thumbnail: string | null;
+};
+const ORDER = (a: SourceRow, b: SourceRow) =>
+  Number(b.is_default) - Number(a.is_default) ||
+  a.sort_order - b.sort_order ||
+  a.created_at.localeCompare(b.created_at);
+
+/** Which episodes have at least one active source, per show. Used for "▶" badges and episode lists. */
+export async function getSourceIndex(): Promise<
+  Record<number, EpisodeSummary[]>
+> {
+  "use cache";
+  cacheTag(SOURCES_TAG);
+  cacheLife("hours");
+  if (!sourcesEnabled) return {};
+  const rows: Pick<
+    SourceRow,
+    | "media_id"
+    | "episode"
+    | "thumbnail"
+    | "is_default"
+    | "sort_order"
+    | "created_at"
+  >[] = [];
+  for (let from = 0; from < 20000; from += 1000) {
+    const { data, error } = await publicDb()
+      .from("episode_sources")
+      .select("media_id,episode,thumbnail,is_default,sort_order,created_at")
+      .order("media_id")
+      .order("episode")
+      .range(from, from + 999);
+    if (error) {
+      console.error("[sources] index:", error.message);
+      return {};
+    }
+    rows.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  const out: Record<number, Map<number, EpisodeSummary>> = {};
+  for (const r of rows) {
+    const eps = (out[r.media_id] ??= new Map());
+    const cur = eps.get(r.episode);
+    if (cur) {
+      cur.servers++;
+      if (!cur.thumbnail || r.is_default)
+        cur.thumbnail = r.thumbnail ?? cur.thumbnail;
+    } else
+      eps.set(r.episode, {
+        episode: r.episode,
+        servers: 1,
+        thumbnail: r.thumbnail,
+      });
+  }
+  return Object.fromEntries(
+    Object.entries(out).map(([id, m]) => [
+      id,
+      [...m.values()].sort((a, b) => a.episode - b.episode),
+    ]),
+  );
+}
+
+/** Active servers for one episode, default first, each with a fresh-ish availability check. */
+export async function getEpisodeSources(
+  mediaId: number,
+  episode: number,
+): Promise<PlayableSource[]> {
+  "use cache";
+  cacheTag(SOURCES_TAG);
+  cacheLife("hours");
+  if (!sourcesEnabled) return [];
+  const { data, error } = await publicDb()
+    .from("episode_sources")
+    .select("*")
+    .eq("media_id", mediaId)
+    .eq("episode", episode);
+  if (error) {
+    console.error("[sources] episode:", error.message);
+    return [];
+  }
+  const rows = ((data ?? []) as SourceRow[]).sort(ORDER);
+  const status = await Promise.all(
+    rows.map((r) => availability(r.provider, r.video_id, r.embed_url)),
+  );
+  let n = 0;
+  return rows.map((r, i) => ({
+    id: r.id,
+    provider: r.provider,
+    embedUrl: r.embed_url,
+    label: r.label || `Server ${++n}`,
+    language: r.language,
+    quality: r.quality,
+    uploader: r.uploader,
+    uploaderUrl: r.uploader_url,
+    isDefault: r.is_default,
+    status: status[i],
+  }));
+}
+
+/** Admin: every source of a show, including switched-off ones. Not cached. */
+export async function getAdminSources(mediaId: number) {
+  if (!sourcesAdminEnabled) return [];
+  const { data, error } = await adminDb()
+    .from("episode_sources")
+    .select("*")
+    .eq("media_id", mediaId);
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as SourceRow[]).sort(
+    (a, b) => b.episode - a.episode || ORDER(a, b),
+  );
+}
+
+/** Admin dashboard: number of sources per show. */
+export async function getAdminSourceCounts(): Promise<Record<number, number>> {
+  if (!sourcesAdminEnabled) return {};
+  const { data } = await adminDb()
+    .from("episode_sources")
+    .select("media_id")
+    .limit(20000);
+  const out: Record<number, number> = {};
+  for (const r of data ?? [])
+    out[r.media_id as number] = (out[r.media_id as number] ?? 0) + 1;
+  return out;
+}
+
+export const providerName = (p: ProviderId) => PROVIDER_META[p].name;
