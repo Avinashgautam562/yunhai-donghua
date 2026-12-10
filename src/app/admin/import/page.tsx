@@ -25,12 +25,14 @@ import {
   ApproveImportForm,
   ApproveShownButton,
   GroupApproveForms,
+  MakeLocalShowForm,
   SubscribeAlertsButton,
   MarkImportSeen,
   RecheckButtons,
   RunImportButton,
 } from "../forms";
 import { Panel, Pill, Stat } from "../ui";
+import { guessEnglish } from "@/lib/importer/local";
 
 export const metadata = { title: "Import · Admin", robots: { index: false } };
 
@@ -1017,6 +1019,13 @@ function GroupCard({
           reviewOnly={!!ch?.reviewOnly}
           autoOn={autoOn}
         />
+        {ranked.length === 0 && (
+          <MakeLocalShowForm
+            channel={g.channelId}
+            name={g.name}
+            suggested={guessEnglish(g.items.map((i) => i.title ?? ""), g.name) ?? ""}
+          />
+        )}
       </div>
     </li>
   );

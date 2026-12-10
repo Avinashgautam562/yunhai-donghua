@@ -22,7 +22,11 @@ import {
   subscribeAlertsNow,
   recheckNow,
   markImportSeen,
+  createLocalShow,
+  updateLocalShow,
+  moveLocalShow,
 } from "./actions";
+import type { LocalShow } from "@/lib/local-shows";
 
 export const inputCls =
   "w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none transition placeholder:text-mist/35 focus:border-jade/60";
@@ -790,5 +794,110 @@ export function SubscribeAlertsButton() {
       {state?.ok && <p className="text-xs text-jade">{state.ok}</p>}
       {state?.error && <p className="text-xs text-gold">{state.error}</p>}
     </form>
+  );
+}
+
+/** On a group with no AniList page: make Yunhai's own page for it and put its uploads there. */
+export function MakeLocalShowForm({
+  channel,
+  name,
+  suggested,
+}: {
+  channel: string;
+  name: string;
+  suggested: string;
+}) {
+  const [state, action, pending] = useActionState(createLocalShow, null);
+  return (
+    <form action={action} className="mt-2 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-2">
+      <input type="hidden" name="channel" value={channel} />
+      <input type="hidden" name="name" value={name} />
+      <span className="text-xs text-mist/60">Not on AniList? Make a Yunhai page:</span>
+      <input
+        name="title"
+        defaultValue={suggested}
+        placeholder="English title"
+        aria-label="English title"
+        className={`${rowInputCls} w-64 py-1.5`}
+      />
+      <button
+        disabled={pending}
+        className="cut-corner-sm border border-gold/50 px-3 py-1.5 text-xs font-semibold text-gold transition hover:bg-gold/10 disabled:opacity-50"
+      >
+        {pending ? "Making…" : "Make Yunhai page"}
+      </button>
+      <Message state={state} />
+    </form>
+  );
+}
+
+/** Edit a Yunhai page's details, and move it to AniList once AniList lists the show. */
+export function LocalShowEditor({ show }: { show: LocalShow }) {
+  const [state, action, pending] = useActionState(updateLocalShow, null);
+  const [moveState, move, moving] = useActionState(moveLocalShow, null);
+  return (
+    <div className="space-y-6">
+      <form action={action} className="space-y-3">
+        <input type="hidden" name="id" value={show.id} />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="English title">
+            <input name="title" defaultValue={show.title} className={inputCls} required />
+          </Field>
+          <Field label="Chinese title">
+            <input name="native" defaultValue={show.native} className={inputCls} />
+          </Field>
+        </div>
+        <Field label="Synopsis">
+          <textarea name="description" defaultValue={show.description} rows={6} className={inputCls} />
+        </Field>
+        <Field label="Cover image URL" hint="A YouTube thumbnail works (img.youtube.com or i.ytimg.com).">
+          <input name="cover" defaultValue={show.cover ?? ""} className={inputCls} />
+        </Field>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Genres" hint="Comma separated, e.g. Action, Fantasy">
+            <input name="genres" defaultValue={show.genres.join(", ")} className={inputCls} />
+          </Field>
+          <Field label="Status">
+            <select name="status" defaultValue={show.status} className={inputCls}>
+              <option value="RELEASING">Ongoing</option>
+              <option value="FINISHED">Finished</option>
+            </select>
+          </Field>
+          <Field label="Planned episodes">
+            <input name="episodes" type="number" min={1} defaultValue={show.episodes ?? ""} className={inputCls} />
+          </Field>
+        </div>
+        <Field label="Other names for search" hint="Comma separated: pinyin, short forms">
+          <input name="synonyms" defaultValue={show.synonyms.join(", ")} className={inputCls} />
+        </Field>
+        <div className="flex items-center gap-3">
+          <button disabled={pending} className={btnCls}>
+            {pending ? "Saving…" : "Save"}
+          </button>
+          <Message state={state} />
+        </div>
+      </form>
+
+      <form action={move} className="space-y-2 rounded-xl border border-white/10 p-3">
+        <input type="hidden" name="id" value={show.id} />
+        <p className="text-sm text-mist/70">
+          AniList lists this show now? Move its episodes to AniList&apos;s page. This page will redirect there,
+          and new uploads will go there too.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <input name="to" placeholder="AniList id or link" required className={`${rowInputCls} w-56 py-1.5`} />
+          <input
+            name="shift"
+            type="number"
+            placeholder="Shift (usually 0)"
+            className={`${rowInputCls} w-40 py-1.5`}
+          />
+          <button disabled={moving} className={btnCls}>
+            {moving ? "Moving…" : "Move to AniList"}
+          </button>
+        </div>
+        <Message state={moveState} />
+      </form>
+    </div>
   );
 }

@@ -18,9 +18,11 @@ import {
   makeDefaultSource,
   toggleSource,
 } from "../../actions";
+import { isLocalId, readLocalShows } from "@/lib/local-shows";
 import {
   AddSourceForm,
   EditSourceForm,
+  LocalShowEditor,
   OffsetForm,
   ScheduleForm,
 } from "../../forms";
@@ -93,6 +95,7 @@ async function Editor({
     getAdminSources(id),
   ]);
   if (!m) notFound();
+  const local = isLocalId(id) ? (await readLocalShows()).find((s) => s.id === id) : undefined;
 
   const now = nowSeconds();
   const settings = store.shows[id] ?? {};
@@ -151,7 +154,7 @@ async function Editor({
             {titleOf(m)}
           </h1>
           <p className="text-sm text-mist/55">
-            {m.title.native} · AniList #{id} ·{" "}
+            {m.title.native} · {local ? "Yunhai page" : "AniList"} #{id} ·{" "}
             <Link href={`/anime/${id}`} className="text-jade hover:underline">
               View public page
             </Link>
@@ -175,6 +178,14 @@ async function Editor({
         </form>
       </div>
 
+      {local && (
+        <Card
+          title="Yunhai page"
+          desc="This show isn't on AniList, so Yunhai keeps its details. Edit them here, or move the episodes to AniList once AniList lists it."
+        >
+          <LocalShowEditor show={local} />
+        </Card>
+      )}
       <Card
         title="Air schedule"
         desc={

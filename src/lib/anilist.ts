@@ -1,6 +1,8 @@
 import { cacheLife } from "next/cache";
 
 const ENDPOINT = "https://graphql.anilist.co";
+/** Ids above this are Yunhai's own show pages (see local-shows.ts); same value as LOCAL_BASE there. */
+const LOCAL_BASE = 9_000_000;
 
 export type Media = {
   id: number;
@@ -207,6 +209,12 @@ export async function getHomeData() {
 export async function getMedia(id: number) {
   "use cache";
   cacheLife("hours");
+  if (id > LOCAL_BASE) {
+    // Yunhai's own page for a show AniList doesn't list
+    const { getLocalShow, toDetail } = await import("./local-shows");
+    const local = await getLocalShow(id);
+    return local ? toDetail(local) : null;
+  }
 
   const data = await gql<{
     Media: MediaDetail | null;
@@ -272,7 +280,16 @@ export const GENRES = [
 export async function getMediaBatch(ids: number[]): Promise<Media[]> {
   "use cache";
   cacheLife("hours");
-  const unique = [...new Set(ids)];
+  const all = [...new Set(ids)];
+  const unique = all.filter((id) => id <= LOCAL_BASE);
+  const localIds = all.filter((id) => id > LOCAL_BASE);
+  let local: Media[] = [];
+  if (localIds.length) {
+    const { getLocalShows, toMedia } = await import("./local-shows");
+    local = (await getLocalShows())
+      .filter((s) => localIds.includes(s.id) && !s.movedTo)
+      .map(toMedia);
+  }
   const chunks: number[][] = [];
   for (let i = 0; i < unique.length; i += 50)
     chunks.push(unique.slice(i, i + 50));
@@ -284,7 +301,7 @@ export async function getMediaBatch(ids: number[]): Promise<Media[]> {
       ),
     ),
   );
-  return pages.flatMap((p) => p.Page.media);
+  return [...pages.flatMap((p) => p.Page.media), ...local];
 }
 
 export type AvatarChoice = {

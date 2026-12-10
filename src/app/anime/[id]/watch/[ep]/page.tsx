@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
+import { isLocalId, movedTarget } from "@/lib/local-shows";
 import { Suspense } from "react";
 import { getWatchView } from "@/lib/views";
 import { titleOf } from "@/lib/format";
@@ -33,7 +34,11 @@ async function Player({
 }) {
   const { id, ep } = await params;
   const view = await getWatchView(Number(id), Number(ep));
-  if (!view) notFound();
+  if (!view) {
+    const to = isLocalId(Number(id)) ? await movedTarget(Number(id)) : null;
+    if (to) permanentRedirect(`/anime/${to}/watch/${ep}`);
+    notFound();
+  }
   const { media: m, episode, sources, prev, next, episodes, coming } = view;
   const base = `/anime/${m.id}`;
 

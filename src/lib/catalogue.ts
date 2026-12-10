@@ -1,6 +1,7 @@
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { gql, type Media } from "./anilist";
+import { getLocalShows, isLocalId, toMedia } from "./local-shows";
 import { initialsOf } from "./pinyin";
 import { getSourceIndex, SOURCES_TAG } from "./sources";
 
@@ -33,11 +34,16 @@ export async function getCatalogue(): Promise<CatalogueShow[]> {
   "use cache";
   cacheTag(SOURCES_TAG);
   cacheLife("hours");
-  const ids = Object.keys(await getSourceIndex()).map(Number);
+  const all = Object.keys(await getSourceIndex()).map(Number);
+  const ids = all.filter((id) => !isLocalId(id));
+  // Yunhai's own pages, with their extra names
+  const local: CatalogueShow[] = (await getLocalShows())
+    .filter((s) => !s.movedTo && all.includes(s.id))
+    .map((s) => ({ ...toMedia(s), synonyms: s.synonyms }));
   const chunks: number[][] = [];
   for (let i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50));
   // one request at a time: all at once trips AniList's rate limit
-  const out: CatalogueShow[] = [];
+  const out: CatalogueShow[] = [...local];
   for (const c of chunks) {
     const page = await gql<{ Page: { media: Omit<CatalogueShow, "description">[] } }>(
       `query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ANIME) { ${FIELDS} } } }`,

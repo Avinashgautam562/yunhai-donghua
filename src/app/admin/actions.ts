@@ -631,3 +631,73 @@ export async function markImportSeen() {
   if (!seenAt || Date.now() - Date.parse(seenAt) > 60_000)
     await writeSettings({ seenAt: new Date().toISOString() });
 }
+
+// ── Yunhai's own show pages, for donghua AniList doesn't list ──
+
+const listOf = (v: FormDataEntryValue | null) =>
+  String(v ?? "")
+    .split(/[,，\n]/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/** Make a Yunhai page for a show group with no AniList page, and put its uploads on it. */
+export async function createLocalShow(
+  _: ImportFormState,
+  form: FormData,
+): Promise<ImportFormState> {
+  await requireAdmin();
+  const { createLocalShowCore } = await import("@/lib/importer/local");
+  const r = await createLocalShowCore(
+    {
+      channel: String(form.get("channel") ?? ""),
+      name: String(form.get("name") ?? ""),
+      title: String(form.get("title") ?? ""),
+    },
+    (added) => {
+      if (added) updateTag(SOURCES_TAG);
+    },
+  );
+  updateTag(SOURCES_TAG);
+  refresh();
+  return r;
+}
+
+/** Edit a Yunhai page. */
+export async function updateLocalShow(
+  _: ImportFormState,
+  form: FormData,
+): Promise<ImportFormState> {
+  await requireAdmin();
+  const { updateLocalShowCore } = await import("@/lib/importer/local");
+  const episodes = Number(form.get("episodes"));
+  const r = await updateLocalShowCore(Number(form.get("id")), {
+    title: String(form.get("title") ?? "").trim(),
+    native: String(form.get("native") ?? "").trim(),
+    description: String(form.get("description") ?? "").trim(),
+    cover: String(form.get("cover") ?? "").trim() || null,
+    genres: listOf(form.get("genres")),
+    synonyms: listOf(form.get("synonyms")),
+    status: form.get("status") === "FINISHED" ? "FINISHED" : "RELEASING",
+    episodes: Number.isInteger(episodes) && episodes > 0 ? episodes : null,
+  });
+  updateTag(SOURCES_TAG);
+  refresh();
+  return r;
+}
+
+/** AniList has the show now: move a Yunhai page's episodes there (the page redirects). */
+export async function moveLocalShow(
+  _: ImportFormState,
+  form: FormData,
+): Promise<ImportFormState> {
+  await requireAdmin();
+  const { moveLocalShowCore } = await import("@/lib/importer/local");
+  const raw = String(form.get("to") ?? "");
+  const to = Number(raw.match(/anime\/(\d+)/)?.[1] ?? raw.trim());
+  const shift = Number(form.get("shift") || 0);
+  if (!Number.isInteger(shift)) return { error: "The shift must be a whole number." };
+  const r = await moveLocalShowCore(Number(form.get("id")), to, shift);
+  updateTag(SOURCES_TAG);
+  if (r.ok) redirect(`/admin/show/${to}`);
+  return r;
+}

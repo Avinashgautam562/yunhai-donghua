@@ -262,7 +262,7 @@ async function save(before: ImportState, after: ImportState) {
 }
 
 /** One import_meta value (or a key in data/imports.json without a database). */
-async function metaGet<T>(key: string): Promise<T | null> {
+export async function metaGet<T>(key: string): Promise<T | null> {
   if (!sourcesAdminEnabled) {
     try {
       const s = JSON.parse(await fs.readFile(FILE, "utf8"));
@@ -280,7 +280,7 @@ async function metaGet<T>(key: string): Promise<T | null> {
   return (data?.value as T) ?? null;
 }
 
-async function metaSet(key: string, value: unknown) {
+export async function metaSet(key: string, value: unknown) {
   if (!sourcesAdminEnabled) {
     let s: Record<string, unknown> = {};
     try {

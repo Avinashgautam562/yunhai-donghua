@@ -1,7 +1,8 @@
 import Image from "next/image";
 import { LiveIframe } from "@/components/LiveIframe";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
+import { isLocalId, movedTarget } from "@/lib/local-shows";
 import { Suspense } from "react";
 import { getShowView } from "@/lib/views";
 import { formatOf, plainText, score, statusOf, titleOf } from "@/lib/format";
@@ -30,7 +31,12 @@ async function Detail({
   const num = Number(id);
   if (!Number.isInteger(num) || num <= 0) notFound();
   const view = await getShowView(num);
-  if (!view) notFound();
+  if (!view) {
+    // a Yunhai page that moved to AniList's page for the show
+    const to = isLocalId(num) ? await movedTarget(num) : null;
+    if (to) permanentRedirect(`/anime/${to}`);
+    notFound();
+  }
   const m = view.media;
 
   const cover = m.coverImage.extraLarge || m.coverImage.large;
@@ -66,6 +72,7 @@ async function Detail({
     ],
     ["Studio", m.studios.nodes.map((s) => s.name).join(", ")],
     ["Source", m.source?.replace(/_/g, " ").toLowerCase()],
+    ["Listed by", isLocalId(m.id) ? "Yunhai (not on AniList yet)" : null],
   ];
 
   return (

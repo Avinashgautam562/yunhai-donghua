@@ -149,11 +149,13 @@ export async function approveGroupCore(
     (a.it.publishedAt ?? "").localeCompare(b.it.publishedAt ?? ""),
   );
   const taken = new Set<string>();
+  // "parts" = the channel numbers each part as its own episode (EP01 …（上）, EP02 …（下）)
+  const partsAreEpisodes = form.get("parts") === "on";
   let held = 0;
   for (let k = 0; k < plan.length; k++) {
     const { it, media: m, episode: e } = plan[k];
     const key = `${m}:${e}`;
-    if (PART.test(it.title ?? "") || taken.has(key)) {
+    if ((!partsAreEpisodes && PART.test(it.title ?? "")) || taken.has(key)) {
       plan.splice(k--, 1);
       held++;
     } else taken.add(key);
