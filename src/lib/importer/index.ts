@@ -1,4 +1,5 @@
 import "server-only";
+import { notifyNewEpisodes, type NewEpisode } from "../push";
 import { gql } from "../anilist";
 import { mapLimit } from "../admin-data";
 import { getStore } from "../store";
@@ -562,6 +563,7 @@ export async function runImport(
     trigger: opts.trigger,
   };
   const decisions: ImportItem[] = [];
+  const freshlyAdded: NewEpisode[] = [];
   const nowIso = () => new Date().toISOString();
   const fullDone: string[] = [];
   const channels = IMPORT_CHANNELS.filter(
@@ -787,6 +789,8 @@ export async function runImport(
 
       const saved = await saveImported(item, mediaId, siteEpisode, info);
       if (saved === "added")
+        freshlyAdded.push({ mediaId, episode: siteEpisode, publishedAt: item.publishedAt });
+      if (saved === "added")
         lastEpisode.set(
           mediaId,
           Math.max(lastEpisode.get(mediaId) ?? 0, siteEpisode),
@@ -819,6 +823,13 @@ export async function runImport(
   }
 
   if (opts.dryRun) return { ...run, decisions };
+  // "Notify me" followers: one notification per show for episodes uploaded in the last few days
+  try {
+    const sent = await notifyNewEpisodes(freshlyAdded);
+    if (sent) run.notified = sent;
+  } catch (e) {
+    run.errors.push(`Notifications: ${e instanceof Error ? e.message : String(e)}`);
+  }
   await updateImports((s: ImportState) => {
     run.titlesCleared = clearOldTitles(s);
     s.fullyImported = [...new Set([...s.fullyImported, ...fullDone])];

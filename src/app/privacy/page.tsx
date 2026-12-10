@@ -71,6 +71,19 @@ export default function PrivacyPage() {
         </li>
       </ul>
 
+      <h2>New-episode notifications</h2>
+      <p>
+        If you press <strong>Notify me of new episodes</strong> on a show and
+        allow notifications, your browser gives us a push address (a link to
+        your browser&apos;s notification service, such as Google&apos;s or
+        Apple&apos;s) and two encryption keys. We store those with the shows
+        you follow, and nothing else: no name, email or account. We use them
+        only to send one notification when a new episode of a followed show is
+        on Yunhai. Press the button again to stop following a show, or turn off
+        notifications for this site in your browser settings; addresses that
+        stop working are deleted automatically.
+      </p>
+
       <h2>Services we rely on</h2>
       <ul>
         <li>

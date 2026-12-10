@@ -27,6 +27,7 @@ import {
 import { recheckSources } from "@/lib/importer/recheck";
 import { subscribeAll } from "@/lib/importer/websub";
 import { approveGroupCore, groupItems, titleFor } from "@/lib/importer/approve";
+import { notifyNewEpisodes } from "@/lib/push";
 import { normName } from "@/lib/importer/parse";
 import { PROVIDER_META } from "@/lib/providers/meta";
 
@@ -412,6 +413,10 @@ export async function approveImport(
   if (!item) return { error: "That upload isn't in the import list any more." };
   const saved = await saveImported(item, media, episode);
   if (typeof saved === "object") return { error: saved.error };
+  if (saved === "added")
+    await notifyNewEpisodes([
+      { mediaId: media, episode, publishedAt: item.publishedAt },
+    ]).catch(() => 0);
   const remember = form.get("remember") === "on" && item.name;
   // new channels: remember how this channel's numbers map onto the site's (e.g. EP64 → episode 33)
   const ch = IMPORT_CHANNELS.find((c) => c.id === item.channelId);

@@ -70,6 +70,8 @@ export type RecheckSummary = {
 
 export type ImportRun = {
   at: string;
+  /** "Notify me" notifications sent for new episodes in this run. */
+  notified?: number;
   mode: "feed" | "api";
   seen: number;
   added: number;

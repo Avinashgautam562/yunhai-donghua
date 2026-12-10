@@ -10,6 +10,7 @@ import { accountsEnabled } from "@/lib/supabase/server";
 import { EpisodePlayer } from "@/components/EpisodePlayer";
 import { WatchLayout } from "@/components/WatchLayout";
 import { ComingNote } from "@/components/ComingNote";
+import { NotifyButton } from "@/components/NotifyButton";
 
 export default function WatchPage(props: PageProps<"/anime/[id]/watch/[ep]">) {
   return (
@@ -101,6 +102,11 @@ async function Player({
           </div>
         </div>
         {!next && coming && <ComingNote coming={coming} />}
+        {!next && m.status === "RELEASING" && (
+          <div className="mt-3 max-w-sm">
+            <NotifyButton mediaId={m.id} />
+          </div>
+        )}
       </>
   );
 

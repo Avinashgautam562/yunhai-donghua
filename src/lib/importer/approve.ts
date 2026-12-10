@@ -15,6 +15,7 @@ import {
   type ImportItem,
 } from "./state";
 import { videoDetails, type VideoInfo } from "./youtube-api";
+import { notifyNewEpisodes } from "../push";
 
 export type ImportFormState = { ok?: string; error?: string } | null;
 
@@ -251,6 +252,12 @@ export async function approveGroupCore(
     if (auto) s.names[normName(name)] = auto.media;
   });
   opts.onSaved?.(added);
+  // followers hear about recent uploads only (an old back catalogue notifies nobody)
+  await notifyNewEpisodes(
+    results
+      .filter((r) => r.saved === "added")
+      .map((r) => ({ mediaId: r.b.media, episode: r.b.episode, publishedAt: r.b.it.publishedAt })),
+  ).catch(() => 0);
   const left = plan.length - batch.length;
   const msg = [
     `${added} added`,

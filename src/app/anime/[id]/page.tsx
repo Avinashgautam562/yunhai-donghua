@@ -8,6 +8,7 @@ import { formatOf, plainText, score, statusOf, titleOf } from "@/lib/format";
 import { PosterCard, SectionTitle } from "@/components/ui";
 import { Countdown, LocalTime } from "@/components/time";
 import { BookmarkSlot } from "@/components/account";
+import { NotifyButton } from "@/components/NotifyButton";
 import { RecordView } from "@/components/RecordView";
 import { EpisodeGrid } from "@/components/EpisodeGrid";
 import { accountsEnabled } from "@/lib/supabase/server";
@@ -125,6 +126,11 @@ async function Detail({
                 />
               </Suspense>
             </div>
+            {(m.status === "RELEASING" || m.status === "NOT_YET_RELEASED" || m.status === "HIATUS") && (
+              <div className="mt-2">
+                <NotifyButton mediaId={m.id} />
+              </div>
+            )}
             <RecordView
               accounts={accountsEnabled}
               mediaId={m.id}
