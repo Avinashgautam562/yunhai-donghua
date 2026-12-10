@@ -13,7 +13,7 @@ import {
 import { STORE_TAG, updateStore } from "@/lib/store";
 import { adminDb, sourcesAdminEnabled, SOURCES_TAG } from "@/lib/sources";
 import { adapterFor, AVAILABILITY_TAG } from "@/lib/providers";
-import { allSources, checkSources, getUser } from "@/lib/admin-data";
+import { allSources, checkSources, getUser, mapLimit } from "@/lib/admin-data";
 import { runImport, saveImported, shiftKey } from "@/lib/importer";
 import { IMPORT_CHANNELS } from "@/lib/importer/channels";
 import { parseTitleFor } from "@/lib/importer/parse";
@@ -25,6 +25,8 @@ import {
   writeSettings,
 } from "@/lib/importer/state";
 import { recheckSources } from "@/lib/importer/recheck";
+import { videoDetails, type VideoInfo } from "@/lib/importer/youtube-api";
+import type { ImportItem } from "@/lib/importer/state";
 import { normName } from "@/lib/importer/parse";
 import { PROVIDER_META } from "@/lib/providers/meta";
 
@@ -523,6 +525,187 @@ export async function approveShownImports(
         error: `${msg} Not added: ${failed.slice(0, 5).join("; ")}${failed.length > 5 ? ` … +${failed.length - 5}` : ""}`,
       }
     : { ok: msg };
+}
+
+// ── bulk review: every pending upload of one show name from one channel ──
+
+/** Most uploads one click saves; the rest stay in review for the next click (keeps a request well under a minute). */
+const GROUP_BATCH = 150;
+
+function groupItems(
+  items: Record<string, ImportItem>,
+  channel: string,
+  name: string,
+) {
+  const key = normName(name);
+  return Object.values(items)
+    .filter(
+      (i) =>
+        i.status === "pending" &&
+        i.channelId === channel &&
+        i.name &&
+        normName(i.name) === key,
+    )
+    .sort((a, b) => (a.episode ?? 0) - (b.episode ?? 0));
+}
+
+/** Matches the importer only held back because the channel is review-only, or a worked-out season number. */
+const isSafeGuess = (i: ImportItem) =>
+  !!i.mediaId &&
+  !!i.episode &&
+  (i.reason?.startsWith("Review-only channel") ||
+    i.reason?.startsWith("Numbered straight through"));
+
+/** The channel's own episode number, read from the title again (item.episode may already be worked out). */
+function channelEpisode(i: ImportItem): number | null {
+  const ch = IMPORT_CHANNELS.find((c) => c.id === i.channelId);
+  if (ch && i.title) {
+    const p = parseTitleFor(i.title, ch.parser);
+    if (p.kind === "episode") return p.episode;
+  }
+  return i.episode ?? null;
+}
+
+/**
+ * Approve a whole show group at once.
+ * mode "guess": each upload with the show and episode the importer worked out.
+ * mode "show": every upload as the given AniList show, episode = the channel's number + shift.
+ * Every upload still goes through the same YouTube checks as a single approval.
+ */
+export async function approveGroup(
+  _: ImportFormState,
+  form: FormData,
+): Promise<ImportFormState> {
+  await requireAdmin();
+  if (!sourcesAdminEnabled) return { error: "Add SUPABASE_SECRET_KEY first." };
+  const channel = String(form.get("channel") ?? "");
+  const name = String(form.get("name") ?? "");
+  const mode = form.get("mode") === "show" ? "show" : "guess";
+  const ch = IMPORT_CHANNELS.find((c) => c.id === channel);
+  if (!ch || !name) return { error: "Unknown group." };
+  let media = NaN;
+  let shift = 0;
+  if (mode === "show") {
+    media = showIdFrom(form.get("show"));
+    shift = int(form.get("shift") || "0");
+    if (!(media > 0)) return { error: "Enter the show's AniList id or link." };
+    if (Number.isNaN(shift))
+      return { error: "The shift must be a whole number." };
+  }
+  const remember = mode === "show" && form.get("remember") === "on";
+
+  const group = groupItems((await readImports()).items, channel, name);
+  const plan: { it: ImportItem; media: number; episode: number }[] = [];
+  let unusable = 0;
+  for (const it of group) {
+    // "as guessed" only takes the safe kinds; any other question needs a deliberate "as this show"
+    if (mode === "guess" && !isSafeGuess(it)) {
+      unusable++;
+      continue;
+    }
+    const m = mode === "show" ? media : it.mediaId;
+    const raw = mode === "show" ? channelEpisode(it) : it.episode;
+    const ep = raw == null ? NaN : mode === "show" ? raw + shift : raw;
+    if (!m || !(ep >= 1)) unusable++;
+    else plan.push({ it, media: m, episode: ep });
+  }
+  if (!plan.length)
+    return {
+      error:
+        mode === "guess"
+          ? "None of these uploads is a plain “would add” or worked-out match. Check them and use “Approve all as this show”."
+          : "No upload works out to episode 1 or later with that shift.",
+    };
+  const batch = plan.slice(0, GROUP_BATCH);
+
+  // one YouTube request per 50 uploads, instead of one per upload
+  let details: Map<string, VideoInfo> | null = null;
+  if (process.env.YOUTUBE_API_KEY) {
+    try {
+      details = await videoDetails(batch.map((b) => b.it.videoId));
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  const results = await mapLimit(batch, 6, async (b) => ({
+    b,
+    saved: await saveImported(
+      b.it,
+      b.media,
+      b.episode,
+      details ? (details.get(b.it.videoId) ?? null) : undefined,
+    ),
+  }));
+
+  const now = new Date().toISOString();
+  let added = 0;
+  let dup = 0;
+  const failed: string[] = [];
+  const settings =
+    remember && ch.parser !== "default" ? await readSettings() : null;
+  if (settings)
+    await writeSettings({
+      episodeShift: {
+        ...settings.episodeShift,
+        [shiftKey(ch.id, name)]: shift,
+      },
+    });
+  await updateImports((s) => {
+    for (const { b, saved } of results) {
+      if (typeof saved === "object") {
+        failed.push(`EP${b.episode}: ${saved.error}`);
+        continue;
+      }
+      if (saved === "added") added++;
+      else dup++;
+      s.items[b.it.videoId] = {
+        ...s.items[b.it.videoId],
+        status: "added",
+        mediaId: b.media,
+        episode: b.episode,
+        reason: saved === "duplicate" ? "Was already a server" : undefined,
+        updatedAt: now,
+      };
+    }
+    if (remember) s.names[normName(name)] = media;
+  });
+  if (added) updateTag(SOURCES_TAG);
+  refresh();
+  const left = plan.length - batch.length;
+  const msg = [
+    `${added} added`,
+    dup && `${dup} were already servers`,
+    left && `${left} more left: click again`,
+    unusable &&
+      `${unusable} stay in review (${mode === "guess" ? "they have other questions" : "no usable episode number"})`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return failed.length
+    ? {
+        error: `${msg}. Not added (${failed.length}): ${failed.slice(0, 4).join("; ")}${failed.length > 4 ? " …" : ""}`,
+      }
+    : { ok: `${msg}.` };
+}
+
+/** Reject every pending upload of one show name from one channel (the name isn't blocked for later uploads). */
+export async function rejectGroup(form: FormData) {
+  await requireAdmin();
+  const channel = String(form.get("channel") ?? "");
+  const name = String(form.get("name") ?? "");
+  if (!channel || !name) return;
+  await updateImports((s) => {
+    const now = new Date().toISOString();
+    for (const it of groupItems(s.items, channel, name)) {
+      s.items[it.videoId] = {
+        ...it,
+        status: "rejected",
+        reason: "Rejected with the whole show group",
+        updatedAt: now,
+      };
+    }
+  });
+  refresh();
 }
 
 /** Re-check imported YouTube servers now. "apply" switches broken imported ones off; otherwise report only. */

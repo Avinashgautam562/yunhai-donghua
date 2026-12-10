@@ -18,6 +18,7 @@ import {
   runImportNow,
   approveImport,
   approveShownImports,
+  approveGroup,
   recheckNow,
   markImportSeen,
 } from "./actions";
@@ -592,4 +593,110 @@ export function MarkImportSeen() {
     markImportSeen().catch(() => {});
   }, []);
   return null;
+}
+
+/** Bulk review of one show group: approve all as guessed, or all as one show with an episode shift. */
+export function GroupApproveForms({
+  channel,
+  name,
+  guessable,
+  count,
+  rawMin,
+  rawMax,
+  show,
+  shift,
+  learnsShift,
+}: {
+  channel: string;
+  name: string;
+  /** Uploads whose only question was "review-only channel" or a worked-out season number. */
+  guessable: number;
+  count: number;
+  /** The channel's own episode numbers in this group. */
+  rawMin: number | null;
+  rawMax: number | null;
+  show?: number;
+  shift: number;
+  /** New channels remember the shift per channel when "Always use this show" is ticked. */
+  learnsShift: boolean;
+}) {
+  const [gState, gAction, gPending] = useActionState(approveGroup, null);
+  const [sState, sAction, sPending] = useActionState(approveGroup, null);
+  const [d, setD] = useState(String(shift));
+  const n = Number(d);
+  const ok = d.trim() !== "" && Number.isInteger(n);
+  const busy = gPending || sPending;
+  return (
+    <div className="space-y-2">
+      {guessable > 0 && (
+        <form action={gAction} className="flex flex-wrap items-center gap-2">
+          <input type="hidden" name="channel" value={channel} />
+          <input type="hidden" name="name" value={name} />
+          <input type="hidden" name="mode" value="guess" />
+          <button
+            disabled={busy}
+            className="rounded-lg bg-jade px-3 py-1.5 text-xs font-bold text-ink disabled:opacity-60"
+          >
+            {gPending
+              ? "Adding…"
+              : `Approve ${guessable} plain match${guessable === 1 ? "" : "es"} as guessed`}
+          </button>
+          {gState?.ok && <span className="text-xs text-jade">{gState.ok}</span>}
+          {gState?.error && (
+            <span className="text-xs text-gold">{gState.error}</span>
+          )}
+        </form>
+      )}
+      <form action={sAction} className="flex flex-wrap items-center gap-2">
+        <input type="hidden" name="channel" value={channel} />
+        <input type="hidden" name="name" value={name} />
+        <input type="hidden" name="mode" value="show" />
+        <input
+          name="show"
+          defaultValue={show ?? ""}
+          placeholder="AniList id or link"
+          className={`${rowInputCls} w-40`}
+        />
+        <label className="flex items-center gap-1.5 text-xs text-mist/60">
+          shift
+          <input
+            name="shift"
+            type="number"
+            value={d}
+            onChange={(e) => setD(e.target.value)}
+            className={`${rowInputCls} w-20`}
+          />
+        </label>
+        {rawMin != null && rawMax != null && ok && (
+          <span className="text-xs text-mist/50">
+            EP{rawMin}
+            {rawMax !== rawMin && `–${rawMax}`} → episode {rawMin + n}
+            {rawMax !== rawMin && `–${rawMax + n}`}
+            {rawMin + n < 1 && (
+              <span className="text-gold"> (below 1 are left in review)</span>
+            )}
+          </span>
+        )}
+        <label className="flex items-center gap-1.5 text-xs text-mist/60">
+          <input
+            type="checkbox"
+            name="remember"
+            defaultChecked
+            className="accent-jade"
+          />
+          Always use this show{learnsShift ? " and shift" : ""} for 《{name}》
+        </label>
+        <button
+          disabled={busy || !ok}
+          className="rounded-lg border border-jade/60 px-3 py-1.5 text-xs font-bold text-jade hover:bg-jade hover:text-ink disabled:opacity-60"
+        >
+          {sPending ? "Adding…" : `Approve all ${count} as this show`}
+        </button>
+        {sState?.ok && <p className="w-full text-xs text-jade">{sState.ok}</p>}
+        {sState?.error && (
+          <p className="w-full text-xs text-gold">{sState.error}</p>
+        )}
+      </form>
+    </div>
+  );
 }

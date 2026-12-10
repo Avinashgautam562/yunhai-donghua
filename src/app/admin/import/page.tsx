@@ -10,10 +10,12 @@ import {
   readSettings,
   type ImportItem,
 } from "@/lib/importer/state";
-import { rejectImport, setRecheckApply } from "../actions";
+import { rejectGroup, rejectImport, setRecheckApply } from "../actions";
+import { normName, parseTitleFor } from "@/lib/importer/parse";
 import {
   ApproveImportForm,
   ApproveShownButton,
+  GroupApproveForms,
   MarkImportSeen,
   RecheckButtons,
   RunImportButton,
@@ -36,9 +38,11 @@ const yt = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 const byNewest = (a: ImportItem, b: ImportItem) =>
   (b.publishedAt ?? "").localeCompare(a.publishedAt ?? "");
 const PER_PAGE = 50;
+const GROUPS_PER_PAGE = 20;
 const WOULD_ADD = "Review-only channel";
 const WALKED = "Numbered straight through";
 const VIEWS = {
+  shows: "By show",
   all: "All",
   would: "Would add (review-only)",
   walk: "Numbered straight through",
@@ -89,24 +93,79 @@ async function Importer({
         : !i.mediaId
           ? "unmatched"
           : "other";
+  const q = one(sp.q).trim();
+  const qKey = q ? normName(q) : "";
   const filtered = pending.filter(
     (i) =>
       (!chFilter || i.channelId === chFilter) &&
-      (view === "all" || kindOf(i) === view),
+      (!qKey ||
+        (i.name && normName(i.name).includes(qKey)) ||
+        (i.showTitle ?? "").toLowerCase().includes(q.toLowerCase())) &&
+      (view === "all" || view === "shows" || kindOf(i) === view),
   );
-  const pages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
+
+  // ── "By show": one card per show name and channel, biggest first ──
+  type Group = {
+    key: string;
+    channelId: string;
+    name: string;
+    items: ImportItem[];
+  };
+  const groupMap = new Map<string, Group>();
+  let unnamed = 0;
+  if (view === "shows")
+    for (const i of filtered) {
+      if (!i.name) {
+        unnamed++;
+        continue;
+      }
+      const k = `${i.channelId}|${normName(i.name)}`;
+      const g = groupMap.get(k) ?? {
+        key: k,
+        channelId: i.channelId,
+        name: i.name,
+        items: [],
+      };
+      g.items.push(i);
+      groupMap.set(k, g);
+    }
+  const allGroups = [...groupMap.values()].sort(
+    (a, b) => b.items.length - a.items.length,
+  );
+  const rawEp = (i: ImportItem) => {
+    const ch = IMPORT_CHANNELS.find((c) => c.id === i.channelId);
+    if (ch && i.title) {
+      const p = parseTitleFor(i.title, ch.parser);
+      if (p.kind === "episode") return p.episode;
+    }
+    return i.episode ?? null;
+  };
+  const pages = Math.max(
+    1,
+    view === "shows"
+      ? Math.ceil(allGroups.length / GROUPS_PER_PAGE)
+      : Math.ceil(filtered.length / PER_PAGE),
+  );
   const page = Math.min(pages, Math.max(1, Number(one(sp.page)) || 1));
-  const shown = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+  const shown =
+    view === "shows"
+      ? []
+      : filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+  const groups = allGroups.slice(
+    (page - 1) * GROUPS_PER_PAGE,
+    page * GROUPS_PER_PAGE,
+  );
   const href = (
     p: Partial<{ channel: string; view: string; page: number }>,
   ) => {
-    const q = new URLSearchParams();
+    const u = new URLSearchParams();
     const c = p.channel ?? chFilter;
     const v = p.view ?? view;
-    if (c) q.set("channel", c);
-    if (v !== "all") q.set("view", v);
-    if ((p.page ?? 1) > 1) q.set("page", String(p.page));
-    const qs = q.toString();
+    if (c) u.set("channel", c);
+    if (v !== "all") u.set("view", v);
+    if (q) u.set("q", q);
+    if ((p.page ?? 1) > 1) u.set("page", String(p.page));
+    const qs = u.toString();
     return `/admin/import${qs ? `?${qs}` : ""}#review`;
   };
 
@@ -297,15 +356,15 @@ async function Importer({
               href={href({ view: v, page: 1 })}
               className={`rounded-lg border px-2 py-1 ${v === view ? "border-jade/50 text-jade" : "border-white/10 text-mist/60 hover:text-white"}`}
             >
-              {VIEWS[v]} (
-              {
-                pending.filter(
-                  (i) =>
-                    (!chFilter || i.channelId === chFilter) &&
-                    (v === "all" || kindOf(i) === v),
-                ).length
-              }
-              )
+              {VIEWS[v]}
+              {v !== "shows" &&
+                ` (${
+                  pending.filter(
+                    (i) =>
+                      (!chFilter || i.channelId === chFilter) &&
+                      (v === "all" || kindOf(i) === v),
+                  ).length
+                })`}
             </Link>
           ))}
           <span className="mx-1 text-mist/30">|</span>
@@ -345,7 +404,52 @@ async function Importer({
               .map((i) => i.videoId)}
           />
         </div>
-        {shown.length ? (
+        {view === "shows" && (
+          <>
+            <form action="/admin/import" className="mb-2 flex gap-2">
+              <input type="hidden" name="view" value="shows" />
+              {chFilter && <input type="hidden" name="channel" value={chFilter} />}
+              <input
+                name="q"
+                defaultValue={q}
+                placeholder="Find a show (Chinese or English name)"
+                className="w-72 rounded-lg border border-white/10 bg-black/30 px-3 py-1.5 text-xs text-white outline-none placeholder:text-mist/35 focus:border-jade/60"
+              />
+              <button className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-white/85 hover:text-jade">
+                Find
+              </button>
+              {q && (
+                <Link href={`/admin/import?view=shows${chFilter ? `&channel=${chFilter}` : ""}#review`} className="self-center text-xs text-mist/60 hover:text-white">
+                  clear
+                </Link>
+              )}
+            </form>
+            <p className="mb-3 text-xs text-mist/50">
+              {allGroups.length} show groups
+              {unnamed
+                ? ` · ${unnamed} uploads without a show name (see “All”)`
+                : ""}
+              . Open a few videos first: approving a group adds up to 150
+              servers per click, each still checked with YouTube.
+            </p>
+            {groups.length ? (
+              <ul className="space-y-3">
+                {groups.map((g) => (
+                  <GroupCard
+                    key={g.key}
+                    g={g}
+                    channelName={channel(g.channelId)}
+                    kindOf={kindOf}
+                    rawEp={rawEp}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-mist/50">Nothing to review.</p>
+            )}
+          </>
+        )}
+        {view === "shows" ? null : shown.length ? (
           <ul className="space-y-3">
             {shown.map((i) => (
               <li
@@ -633,6 +737,171 @@ async function Importer({
         </div>
       </details>
     </div>
+  );
+}
+
+function GroupCard({
+  g,
+  channelName,
+  kindOf,
+  rawEp,
+}: {
+  g: { channelId: string; name: string; items: ImportItem[] };
+  channelName: string;
+  kindOf: (i: ImportItem) => string;
+  rawEp: (i: ImportItem) => number | null;
+}) {
+  const ch = IMPORT_CHANNELS.find((c) => c.id === g.channelId);
+  const raws = g.items.map(rawEp).filter((n): n is number => n != null);
+  const rawMin = raws.length ? Math.min(...raws) : null;
+  const rawMax = raws.length ? Math.max(...raws) : null;
+  // guesses: which shows the importer thought of, most common first
+  const guesses = new Map<number, { title: string; n: number }>();
+  for (const i of g.items)
+    if (i.mediaId) {
+      const x = guesses.get(i.mediaId) ?? {
+        title: i.showTitle ?? `#${i.mediaId}`,
+        n: 0,
+      };
+      x.n++;
+      guesses.set(i.mediaId, x);
+    }
+  const ranked = [...guesses.entries()].sort((a, b) => b[1].n - a[1].n);
+  const top = ranked[0]?.[0];
+  // suggested shift: what the top guess already implies, if every upload agrees
+  const shifts = new Set(
+    g.items
+      .filter((i) => i.mediaId === top && i.episode != null && rawEp(i) != null)
+      .map((i) => i.episode! - rawEp(i)!),
+  );
+  const shift = shifts.size === 1 ? [...shifts][0] : 0;
+  const kinds = new Map<string, number>();
+  for (const i of g.items)
+    kinds.set(kindOf(i), (kinds.get(kindOf(i)) ?? 0) + 1);
+  const KIND_LABEL: Record<string, string> = {
+    would: "would add",
+    walk: "numbered straight through",
+    unmatched: "no AniList match",
+    other: "other question",
+  };
+  // reasons grouped with the numbers ignored, but shown as a real example (numbers matter when checking)
+  const reasons = new Map<string, { example: string; n: number }>();
+  for (const i of g.items) {
+    const k = (i.reason ?? "").replace(/\d+/g, "#");
+    const x = reasons.get(k) ?? { example: i.reason ?? "", n: 0 };
+    x.n++;
+    reasons.set(k, x);
+  }
+  // same rule as approveGroup's "as guessed"
+  const guessable = g.items.filter(
+    (i) =>
+      i.mediaId &&
+      i.episode &&
+      (kindOf(i) === "would" || kindOf(i) === "walk"),
+  ).length;
+  const sample = [...g.items].sort((a, b) => (rawEp(a) ?? 0) - (rawEp(b) ?? 0));
+  const picks = [
+    sample[0],
+    sample[Math.floor(sample.length / 2)],
+    sample.at(-1),
+  ].filter((x, k, a): x is ImportItem => !!x && a.indexOf(x) === k);
+  return (
+    <li className="rounded-xl border border-white/[0.06] bg-black/20 p-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-semibold text-white/90">
+            《{g.name}》{" "}
+            <span className="text-xs font-normal text-mist/50">
+              · {channelName} · {g.items.length} upload
+              {g.items.length === 1 ? "" : "s"}
+              {rawMin != null &&
+                ` · EP${rawMin}${rawMax !== rawMin ? `–${rawMax}` : ""}`}
+            </span>
+          </p>
+          <p className="mt-0.5 text-xs text-mist/50">
+            {[...kinds.entries()]
+              .map(([k, n]) => `${n} ${KIND_LABEL[k] ?? k}`)
+              .join(" · ")}
+            {ranked.length > 0 && (
+              <>
+                {" · guess: "}
+                {ranked.slice(0, 3).map(([id, x], k) => (
+                  <span key={id}>
+                    {k > 0 && ", "}
+                    <Link
+                      href={`/admin/show/${id}`}
+                      className="text-jade hover:underline"
+                    >
+                      {x.title}
+                    </Link>
+                    {ranked.length > 1 && ` (${x.n})`}
+                  </span>
+                ))}
+              </>
+            )}
+          </p>
+          <ul className="mt-1 space-y-0.5 text-xs text-gold/80">
+            {[...reasons.values()]
+              .sort((a, b) => b.n - a.n)
+              .slice(0, 3)
+              .map((r) => (
+                <li key={r.example} className="truncate" title={r.example}>
+                  {r.n}× e.g. {r.example}
+                </li>
+              ))}
+          </ul>
+          <p className="mt-1 text-xs text-mist/50">
+            Spot-check:{" "}
+            {picks.map((i, k) => (
+              <span key={i.videoId}>
+                {k > 0 && " · "}
+                <a
+                  href={yt(i.videoId)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hover:text-jade"
+                >
+                  EP{rawEp(i) ?? "?"}
+                  {i.episode != null &&
+                    i.episode !== rawEp(i) &&
+                    ` (→ ${i.episode})`}{" "}
+                  ↗
+                </a>
+              </span>
+            ))}
+          </p>
+        </div>
+        <div className="flex gap-3 text-xs">
+          <form action={rejectGroup}>
+            <input type="hidden" name="channel" value={g.channelId} />
+            <input type="hidden" name="name" value={g.name} />
+            <button className="text-mist/60 hover:text-white">
+              Reject all {g.items.length}
+            </button>
+          </form>
+          <form action={rejectImport}>
+            <input type="hidden" name="video" value={g.items[0].videoId} />
+            <input type="hidden" name="never" value="1" />
+            <button className="text-cinnabar hover:text-white">
+              Never import 《{g.name}》
+            </button>
+          </form>
+        </div>
+      </div>
+      <div className="mt-2">
+        <GroupApproveForms
+          channel={g.channelId}
+          name={g.name}
+          guessable={guessable}
+          count={g.items.length}
+          rawMin={rawMin}
+          rawMax={rawMax}
+          show={top}
+          shift={shift}
+          learnsShift={!!ch && ch.parser !== "default"}
+        />
+      </div>
+    </li>
   );
 }
 
