@@ -631,8 +631,18 @@ export function GroupApproveForms({
   const [gState, gAction, gPending] = useActionState(approveGroup, null);
   const [sState, sAction, sPending] = useActionState(approveGroup, null);
   const [d, setD] = useState(String(shift));
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const n = Number(d);
-  const ok = d.trim() !== "" && Number.isInteger(n);
+  const lo = from.trim() ? Number(from) : rawMin;
+  const hi = to.trim() ? Number(to) : rawMax;
+  const ranged = Boolean(from.trim() || to.trim());
+  const ok =
+    d.trim() !== "" &&
+    Number.isInteger(n) &&
+    (lo == null || Number.isInteger(lo)) &&
+    (hi == null || Number.isInteger(hi)) &&
+    (lo == null || hi == null || lo <= hi);
   const busy = gPending || sPending;
   const autoField = auto ? (
     <input type="hidden" name="auto" value="on" />
@@ -698,12 +708,35 @@ export function GroupApproveForms({
             className={`${rowInputCls} w-20`}
           />
         </label>
-        {rawMin != null && rawMax != null && ok && (
+        <label
+          className="flex items-center gap-1 text-xs text-mist/60"
+          title="Only uploads numbered in this range (for a channel that numbers several AniList seasons straight through)"
+        >
+          only EP
+          <input
+            name="from"
+            type="number"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+            placeholder={rawMin != null ? String(rawMin) : "from"}
+            className={`${rowInputCls} w-20`}
+          />
+          –
+          <input
+            name="to"
+            type="number"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+            placeholder={rawMax != null ? String(rawMax) : "to"}
+            className={`${rowInputCls} w-20`}
+          />
+        </label>
+        {lo != null && hi != null && ok && (
           <span className="text-xs text-mist/50">
-            EP{rawMin}
-            {rawMax !== rawMin && `–${rawMax}`} → episode {rawMin + n}
-            {rawMax !== rawMin && `–${rawMax + n}`}
-            {rawMin + n < 1 && (
+            EP{lo}
+            {hi !== lo && `–${hi}`} → episode {lo + n}
+            {hi !== lo && `–${hi + n}`}
+            {lo + n < 1 && (
               <span className="text-gold"> (below 1 are left in review)</span>
             )}
           </span>
@@ -728,7 +761,11 @@ export function GroupApproveForms({
           disabled={busy || !ok}
           className="rounded-lg border border-jade/60 px-3 py-1.5 text-xs font-bold text-jade hover:bg-jade hover:text-ink disabled:opacity-60"
         >
-          {sPending ? "Adding…" : `Approve all ${count} as this show`}
+          {sPending
+            ? "Adding…"
+            : ranged
+              ? `Approve EP ${lo ?? "…"}–${hi ?? "…"} as this show`
+              : `Approve all ${count} as this show`}
         </button>
         {sState?.ok && <p className="w-full text-xs text-jade">{sState.ok}</p>}
         {sState?.error && (
