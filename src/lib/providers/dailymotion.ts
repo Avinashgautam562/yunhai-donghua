@@ -1,10 +1,11 @@
 import "server-only";
+import { dailymotionEmbed } from "./meta";
 import { fetchJson, str, toUrl, type ProviderAdapter } from "./types";
 
 // Dailymotion video ids are "x" followed by letters/digits, e.g. x8ggadm.
 const ID = /^x[a-z0-9]{3,12}$/i;
 const FIELDS =
-  "id,title,owner.screenname,owner.url,allow_embed,embed_url,private,status,thumbnail_360_url";
+  "id,title,owner.screenname,owner.url,allow_embed,private,status,thumbnail_360_url";
 
 function parse(input: string) {
   const raw = input.trim();
@@ -53,12 +54,8 @@ export const dailymotion: ProviderAdapter = {
         ok: false,
         error: "The owner has turned off embedding for this Dailymotion video.",
       };
-    const embed = str(body.embed_url);
-    // the API reports the official player address; only accept Dailymotion's own player host
-    const embedUrl =
-      embed && toUrl(embed)?.hostname === "geo.dailymotion.com"
-        ? embed
-        : `https://geo.dailymotion.com/player.html?video=${id}`;
+    // always our own player: embeds without a player ID are refused on other sites
+    const embedUrl = dailymotionEmbed(id);
     return {
       ok: true,
       source: {

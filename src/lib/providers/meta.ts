@@ -92,6 +92,16 @@ export const PROVIDER_META: Record<ProviderId, ProviderMeta> = {
   },
 };
 
+/**
+ * Yunhai's Dailymotion player (created through the Dailymotion API on our account; the ID is public).
+ * Dailymotion refuses embeds on other sites without a player ID.
+ */
+export const DAILYMOTION_PLAYER_ID =
+  process.env.NEXT_PUBLIC_DAILYMOTION_PLAYER_ID || "x1p1xy";
+
+export const dailymotionEmbed = (videoId: string) =>
+  `https://geo.dailymotion.com/player/${DAILYMOTION_PLAYER_ID}.html?video=${encodeURIComponent(videoId)}`;
+
 export const isProvider = (v: unknown): v is ProviderId =>
   typeof v === "string" && (PROVIDERS as readonly string[]).includes(v);
 

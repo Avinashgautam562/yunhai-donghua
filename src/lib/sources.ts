@@ -2,6 +2,7 @@ import "server-only";
 import { createClient as createSupabase } from "@supabase/supabase-js";
 import { cacheLife, cacheTag } from "next/cache";
 import { availability } from "./providers";
+import { dailymotionEmbed } from "./providers/meta";
 import {
   PROVIDER_META,
   type PlayableSource,
@@ -157,7 +158,9 @@ export async function getEpisodeSources(
   return rows.map((r, i) => ({
     id: r.id,
     provider: r.provider,
-    embedUrl: r.embed_url,
+    // built here, so servers saved before the player ID existed use it too
+    embedUrl:
+      r.provider === "dailymotion" ? dailymotionEmbed(r.video_id) : r.embed_url,
     label: r.label || `Server ${++n}`,
     language: r.language,
     quality: r.quality,
