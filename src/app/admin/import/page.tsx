@@ -6,16 +6,26 @@ import { IMPORT_CHANNELS } from "@/lib/importer/channels";
 import { hasYoutubeKey } from "@/lib/importer";
 import {
   readImports,
+  readInstant,
   readLastRecheck,
   readSettings,
+  readSubscriptions,
   type ImportItem,
 } from "@/lib/importer/state";
-import { rejectGroup, rejectImport, setRecheckApply } from "../actions";
+import {
+  rejectGroup,
+  rejectImport,
+  setRecheckApply,
+  stopAutoPublish,
+} from "../actions";
+import { callbackUrl } from "@/lib/importer/websub";
+import { shiftKey } from "@/lib/importer";
 import { normName, parseTitleFor } from "@/lib/importer/parse";
 import {
   ApproveImportForm,
   ApproveShownButton,
   GroupApproveForms,
+  SubscribeAlertsButton,
   MarkImportSeen,
   RecheckButtons,
   RunImportButton,
@@ -34,6 +44,8 @@ export default function ImportPage(props: PageProps<"/admin/import">) {
   );
 }
 
+/** Is this lease still running? (outside components: reading the clock isn't allowed during render) */
+const stillValid = (until: string) => Date.parse(until) > Date.now();
 const yt = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 const byNewest = (a: ImportItem, b: ImportItem) =>
   (b.publishedAt ?? "").localeCompare(a.publishedAt ?? "");
@@ -60,11 +72,13 @@ async function Importer({
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) =>
     (Array.isArray(v) ? v[0] : v) ?? "";
-  const [s, settings, lastRecheck, sources] = await Promise.all([
+  const [s, settings, lastRecheck, sources, instant, subs] = await Promise.all([
     readImports(),
     readSettings(),
     readLastRecheck(),
     allSources().catch(() => []),
+    readInstant(),
+    readSubscriptions(IMPORT_CHANNELS.map((c) => c.id)),
   ]);
   const items = Object.values(s.items);
   const of = (st: ImportItem["status"]) =>
@@ -437,6 +451,7 @@ async function Importer({
                 {groups.map((g) => (
                   <GroupCard
                     key={g.key}
+                    autoOn={shiftKey(g.channelId, g.name) in settings.autoPublish}
                     g={g}
                     channelName={channel(g.channelId)}
                     kindOf={kindOf}
@@ -538,6 +553,104 @@ async function Importer({
             )}
           </div>
         )}
+      </Panel>
+
+      <Panel
+        title="Fast publishing"
+        desc="Upload alerts: YouTube tells Yunhai within minutes when an official channel uploads, and that channel's newest uploads are imported straight away (the daily run still catches anything missed). Automatic publishing: shows you turned it on for skip review on Tencent and iQIYI, as long as the episode number follows on from the last one on Yunhai."
+      >
+        <div className="grid gap-6 md:grid-cols-2">
+          <div className="space-y-2 text-xs">
+            <p className="font-semibold text-mist/60">Upload alerts</p>
+            {!callbackUrl() && (
+              <p className="text-gold">
+                Alerts only work on the live site (YouTube can&apos;t reach
+                this copy). Use the button there.
+              </p>
+            )}
+            <ul className="space-y-1">
+              {IMPORT_CHANNELS.map((c) => {
+                const sub = subs[c.id];
+                const live = sub && stillValid(sub.until);
+                return (
+                  <li key={c.id} className="text-mist/70">
+                    {live ? (
+                      <span className="text-jade">● </span>
+                    ) : (
+                      <span className="text-cinnabar">○ </span>
+                    )}
+                    {c.label}
+                    <span className="text-mist/45">
+                      {sub
+                        ? ` · confirmed ${relative(sub.at)}, until ${new Date(sub.until).toLocaleDateString("en-GB")}`
+                        : " · not subscribed yet"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="text-mist/50">
+              {instant.lastAlertAt
+                ? `Last alert ${relative(instant.lastAlertAt)}: ${instant.lastAlert ?? ""}`
+                : "No alert received yet."}
+              {instant.lastError && (
+                <span className="block text-cinnabar">
+                  Problem: {instant.lastError}
+                </span>
+              )}
+            </p>
+            <SubscribeAlertsButton />
+          </div>
+          <div className="space-y-2 text-xs">
+            <p className="font-semibold text-mist/60">
+              Publishing automatically (
+              {Object.keys(settings.autoPublish).length})
+            </p>
+            {Object.keys(settings.autoPublish).length ? (
+              <ul className="space-y-1">
+                {Object.entries(settings.autoPublish).map(([k, media]) => {
+                  const [chId] = k.split(":");
+                  const sample = items.find(
+                    (i) =>
+                      i.channelId === chId &&
+                      i.name &&
+                      shiftKey(chId, i.name) === k,
+                  );
+                  const shift = settings.episodeShift[k] ?? 0;
+                  return (
+                    <li key={k} className="flex flex-wrap items-center gap-2">
+                      <span className="text-white/80">
+                        《{sample?.name ?? k.slice(chId.length + 1)}》
+                      </span>
+                      <span className="text-mist/50">
+                        {channel(chId)} →{" "}
+                        <Link
+                          href={`/admin/show/${media}`}
+                          className="text-jade hover:underline"
+                        >
+                          {titleOf.get(media) ?? `#${media}`}
+                        </Link>
+                        {shift ? ` · shift ${shift > 0 ? "+" : ""}${shift}` : ""}
+                      </span>
+                      <form action={stopAutoPublish}>
+                        <input type="hidden" name="key" value={k} />
+                        <button className="text-mist/50 underline hover:text-white">
+                          stop
+                        </button>
+                      </form>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="text-mist/50">
+                None yet. Tick “Also publish this show&apos;s new episodes
+                automatically” when approving a Tencent or iQIYI show in “By
+                show”.
+              </p>
+            )}
+          </div>
+        </div>
       </Panel>
 
       <Panel
@@ -741,11 +854,13 @@ async function Importer({
 }
 
 function GroupCard({
+  autoOn,
   g,
   channelName,
   kindOf,
   rawEp,
 }: {
+  autoOn: boolean;
   g: { channelId: string; name: string; items: ImportItem[] };
   channelName: string;
   kindOf: (i: ImportItem) => string;
@@ -899,6 +1014,8 @@ function GroupCard({
           show={top}
           shift={shift}
           learnsShift={!!ch && ch.parser !== "default"}
+          reviewOnly={!!ch?.reviewOnly}
+          autoOn={autoOn}
         />
       </div>
     </li>

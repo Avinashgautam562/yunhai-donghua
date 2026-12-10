@@ -19,6 +19,7 @@ import {
   approveImport,
   approveShownImports,
   approveGroup,
+  subscribeAlertsNow,
   recheckNow,
   markImportSeen,
 } from "./actions";
@@ -606,6 +607,8 @@ export function GroupApproveForms({
   show,
   shift,
   learnsShift,
+  reviewOnly,
+  autoOn,
 }: {
   channel: string;
   name: string;
@@ -619,20 +622,47 @@ export function GroupApproveForms({
   shift: number;
   /** New channels remember the shift per channel when "Always use this show" is ticked. */
   learnsShift: boolean;
+  /** Review-only channel: offer "publish new episodes automatically". */
+  reviewOnly?: boolean;
+  /** Already turned on for this show. */
+  autoOn?: boolean;
 }) {
+  const [auto, setAuto] = useState(false);
   const [gState, gAction, gPending] = useActionState(approveGroup, null);
   const [sState, sAction, sPending] = useActionState(approveGroup, null);
   const [d, setD] = useState(String(shift));
   const n = Number(d);
   const ok = d.trim() !== "" && Number.isInteger(n);
   const busy = gPending || sPending;
+  const autoField = auto ? (
+    <input type="hidden" name="auto" value="on" />
+  ) : null;
   return (
     <div className="space-y-2">
+      {reviewOnly &&
+        (autoOn ? (
+          <p className="text-xs text-jade">
+            ✓ New episodes of this show publish automatically.
+          </p>
+        ) : (
+          <label className="flex items-center gap-1.5 text-xs text-mist/70">
+            <input
+              type="checkbox"
+              checked={auto}
+              onChange={(e) => setAuto(e.target.checked)}
+              className="accent-jade"
+            />
+            Also publish this show&apos;s new episodes automatically from now
+            on (an episode number that doesn&apos;t follow on still waits for
+            review)
+          </label>
+        ))}
       {guessable > 0 && (
         <form action={gAction} className="flex flex-wrap items-center gap-2">
           <input type="hidden" name="channel" value={channel} />
           <input type="hidden" name="name" value={name} />
           <input type="hidden" name="mode" value="guess" />
+          {autoField}
           <button
             disabled={busy}
             className="rounded-lg bg-jade px-3 py-1.5 text-xs font-bold text-ink disabled:opacity-60"
@@ -651,6 +681,7 @@ export function GroupApproveForms({
         <input type="hidden" name="channel" value={channel} />
         <input type="hidden" name="name" value={name} />
         <input type="hidden" name="mode" value="show" />
+        {autoField}
         <input
           name="show"
           defaultValue={show ?? ""}
@@ -705,5 +736,22 @@ export function GroupApproveForms({
         )}
       </form>
     </div>
+  );
+}
+
+/** "Subscribe now": ask YouTube's hub for upload alerts on every import channel. */
+export function SubscribeAlertsButton() {
+  const [state, action, pending] = useActionState(subscribeAlertsNow, null);
+  return (
+    <form action={action} className="space-y-1">
+      <button
+        disabled={pending}
+        className="rounded-lg border border-white/15 px-3 py-2 text-xs text-white/85 hover:text-jade disabled:opacity-60"
+      >
+        {pending ? "Requesting…" : "Subscribe to upload alerts now"}
+      </button>
+      {state?.ok && <p className="text-xs text-jade">{state.ok}</p>}
+      {state?.error && <p className="text-xs text-gold">{state.error}</p>}
+    </form>
   );
 }

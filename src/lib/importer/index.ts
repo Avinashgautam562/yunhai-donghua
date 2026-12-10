@@ -522,6 +522,9 @@ export async function runImport(
     pages?: number;
     /** Dry runs only: decide uploads as if never seen (to compare with earlier decisions). */
     ignoreKnown?: boolean;
+    /** Upload alerts: only the newest uploads; uploads already in review are left for the daily run. */
+    fresh?: boolean;
+    trigger?: ImportRun["trigger"];
   } = {},
 ): Promise<ImportRun & { decisions?: ImportItem[] }> {
   const mode = hasYoutubeKey() ? "api" : "feed";
@@ -532,6 +535,20 @@ export async function runImport(
     before.fullyImported = IMPORT_CHANNELS.map((c) => c.id);
   }
   const store = await getStore();
+  // auto-published shows: the last episode already on Yunhai, to catch numbering surprises
+  const lastEpisode = new Map<number, number>();
+  const autoIds = [...new Set(Object.values(settings.autoPublish))];
+  if (autoIds.length) {
+    const { data } = await adminDb()
+      .from("episode_sources")
+      .select("media_id,episode")
+      .in("media_id", autoIds);
+    for (const r of (data ?? []) as { media_id: number; episode: number }[])
+      lastEpisode.set(
+        r.media_id,
+        Math.max(lastEpisode.get(r.media_id) ?? 0, r.episode),
+      );
+  }
   const cache = new Map<string, Promise<Candidate[]>>();
   const run: ImportRun = {
     at: new Date().toISOString(),
@@ -542,6 +559,7 @@ export async function runImport(
     waiting: 0,
     errors: [],
     channels: [],
+    trigger: opts.trigger,
   };
   const decisions: ImportItem[] = [];
   const nowIso = () => new Date().toISOString();
@@ -580,6 +598,7 @@ export async function runImport(
     }
     // items still pending or waiting from earlier runs get another look, even if no longer in the newest uploads
     const fetched = new Set(uploads.map((u) => u.videoId));
+    if (!opts.fresh)
     for (const it of Object.values(before.items))
       if (
         it.channelId === ch.id &&
@@ -595,7 +614,10 @@ export async function runImport(
     // read titles first: only uploads that look like episodes need YouTube's details (1 quota unit per 50)
     const todo = uploads
       .filter((u) =>
-        needsLook(before.items[u.videoId], Boolean(opts.recheckReview)),
+        opts.fresh
+          ? !before.items[u.videoId] ||
+            before.items[u.videoId].status === "waiting"
+          : needsLook(before.items[u.videoId], Boolean(opts.recheckReview)),
       )
       .map((u) => ({ u, p: parseTitleFor(u.title, ch.parser) }));
     let details: Map<string, VideoInfo> | null = null;
@@ -729,7 +751,23 @@ export async function runImport(
         if (bad)
           return review(withNotes(bad), { mediaId, episode: siteEpisode });
       }
-      if (ch.reviewOnly)
+      const autoKey = shiftKey(ch.id, p.name);
+      const auto =
+        ch.reviewOnly &&
+        typeof learned === "number" &&
+        settings.autoPublish[autoKey] === mediaId;
+      if (auto) {
+        // only the next few episodes after the last one on Yunhai: anything else is a numbering surprise
+        const last = lastEpisode.get(mediaId) ?? 0;
+        if (siteEpisode < 1 || siteEpisode > last + 3)
+          return review(
+            withNotes(
+              `Auto-publish held this back: it works out to episode ${siteEpisode}, but the last episode on Yunhai is ${last}. Check the number, then approve.`,
+            ),
+            { mediaId, episode: siteEpisode },
+          );
+      }
+      if (ch.reviewOnly && !auto)
         return review(
           withNotes(
             `Review-only channel: would add as ${item.showTitle ?? `#${mediaId}`} episode ${siteEpisode}.`,
@@ -748,6 +786,11 @@ export async function runImport(
       }
 
       const saved = await saveImported(item, mediaId, siteEpisode, info);
+      if (saved === "added")
+        lastEpisode.set(
+          mediaId,
+          Math.max(lastEpisode.get(mediaId) ?? 0, siteEpisode),
+        );
       if (saved === "added" || saved === "duplicate") {
         updates.push({
           ...item,
@@ -779,7 +822,8 @@ export async function runImport(
   await updateImports((s: ImportState) => {
     run.titlesCleared = clearOldTitles(s);
     s.fullyImported = [...new Set([...s.fullyImported, ...fullDone])];
-    s.runs.push(run);
+    // upload alerts also fire for title edits: only keep the ones that found something
+    if (opts.trigger !== "instant" || run.seen > 0) s.runs.push(run);
   });
   return run;
 }

@@ -80,6 +80,8 @@ export type ImportRun = {
   /** Titles cleared from settled uploads older than 30 days (YouTube API data limits). */
   titlesCleared?: number;
   recheck?: RecheckSummary;
+  /** What started the run: the daily cron, the admin's button, or a YouTube upload alert. */
+  trigger?: "cron" | "manual" | "instant";
 };
 
 export type ImportState = {
@@ -102,6 +104,19 @@ export type ImportSettings = {
    * the admin approves with "Always use this show" (e.g. iQIYI's 逆天邪神 年番 EP64 = episode 33 → -31).
    */
   episodeShift: Record<string, number>;
+  /**
+   * Review-only channels: "<channelId>:<name key>" → AniList id whose new episodes go live without review
+   * (turned on by the admin when approving a show; numbers far from the last episode still wait for review).
+   */
+  autoPublish: Record<string, number>;
+};
+
+/** YouTube upload alerts (WebSub): when the hub last confirmed a subscription, and the last alert received. */
+export type InstantStatus = {
+  lastSubscribeAt?: string; // when subscriptions were last requested
+  lastAlertAt?: string;
+  lastAlert?: string; // "<channel name>: <video id> → N added"
+  lastError?: string;
 };
 
 const FILE = path.join(process.cwd(), "data", "imports.json");
@@ -285,6 +300,7 @@ export async function readSettings(): Promise<ImportSettings> {
     recheckApply: false,
     seenAt: null,
     episodeShift: {},
+    autoPublish: {},
     ...((await metaGet<Partial<ImportSettings>>("settings")) ?? {}),
   };
 }
@@ -293,6 +309,30 @@ export async function writeSettings(patch: Partial<ImportSettings>) {
   const next = { ...(await readSettings()), ...patch };
   await metaSet("settings", next);
   return next;
+}
+
+export const readInstant = async () =>
+  (await metaGet<InstantStatus>("instant")) ?? {};
+export async function writeInstant(patch: Partial<InstantStatus>) {
+  const next = { ...(await readInstant()), ...patch };
+  await metaSet("instant", next);
+  return next;
+}
+
+/** The hub confirmed a channel's subscription (each in its own key, so confirmations arriving together don't clash). */
+export const markSubscribed = (channelId: string, leaseSeconds: number) =>
+  metaSet(`instant_sub_${channelId}`, {
+    at: new Date().toISOString(),
+    until: new Date(Date.now() + leaseSeconds * 1000).toISOString(),
+  });
+export async function readSubscriptions(ids: string[]) {
+  const out: Record<string, { at: string; until: string } | null> = {};
+  await Promise.all(
+    ids.map(async (id) => {
+      out[id] = await metaGet<{ at: string; until: string }>(`instant_sub_${id}`);
+    }),
+  );
+  return out;
 }
 
 /** The latest re-check (cron or "Re-check now"), at most 50 entries per list. */

@@ -2,6 +2,7 @@ import { revalidateTag } from "next/cache";
 import { connection } from "next/server";
 import { runImport } from "@/lib/importer";
 import { recheckSources } from "@/lib/importer/recheck";
+import { subscribeAll } from "@/lib/importer/websub";
 import {
   readSettings,
   updateImports,
@@ -21,7 +22,13 @@ export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET;
   if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`)
     return new Response("Not found", { status: 404 });
-  const run = await runImport();
+  const run = await runImport({ trigger: "cron" });
+  // renew the YouTube upload alerts (leases last 10 days; renewing daily keeps them alive)
+  const alerts = await subscribeAll().catch((e) => ({
+    ok: 0,
+    errors: [e instanceof Error ? e.message : String(e)],
+  }));
+  if (alerts.errors.length) run.errors.push(...alerts.errors.map((e) => `Upload alerts: ${e}`));
   if (process.env.YOUTUBE_API_KEY) {
     // report-only until the admin turns "switch off broken servers" on at /admin/import
     const { recheckApply } = await readSettings();

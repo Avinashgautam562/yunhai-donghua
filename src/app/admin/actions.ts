@@ -27,6 +27,7 @@ import {
 import { recheckSources } from "@/lib/importer/recheck";
 import { videoDetails, type VideoInfo } from "@/lib/importer/youtube-api";
 import { getMediaBatch } from "@/lib/anilist";
+import { subscribeAll } from "@/lib/importer/websub";
 import type { ImportItem } from "@/lib/importer/state";
 import { normName } from "@/lib/importer/parse";
 import { PROVIDER_META } from "@/lib/providers/meta";
@@ -376,7 +377,10 @@ export async function runImportNow(
 ): Promise<ImportFormState> {
   await requireAdmin();
   if (!sourcesAdminEnabled) return { error: "Add SUPABASE_SECRET_KEY first." };
-  const r = await runImport({ recheckReview: form.get("recheck") === "1" });
+  const r = await runImport({
+    recheckReview: form.get("recheck") === "1",
+    trigger: "manual",
+  });
   if (r.added) updateTag(SOURCES_TAG);
   refresh(); // show the new lists on this page
   const parts = [
@@ -674,14 +678,44 @@ export async function approveGroup(
   let added = 0;
   let dup = 0;
   const failed: string[] = [];
+  // review-only channels: publish this show's new episodes without review from now on
+  const key = shiftKey(ch.id, name);
+  let auto: { media: number; shift: number } | null = null;
+  let autoNote = "";
+  if (ch.reviewOnly && form.get("auto") === "on") {
+    if (mode === "show") auto = { media, shift };
+    else {
+      // "as guessed": only if every approved upload is the same show with the same numbering difference
+      const pairs = new Set(
+        results
+          .filter((r) => typeof r.saved !== "object")
+          .map((r) => {
+            const raw = channelEpisode(r.b.it);
+            return raw == null ? "?" : `${r.b.media}:${r.b.episode - raw}`;
+          }),
+      );
+      const [only] = [...pairs];
+      if (pairs.size === 1 && only !== "?") {
+        const [m, d] = only.split(":").map(Number);
+        auto = { media: m, shift: d };
+      } else
+        autoNote =
+          "Automatic publishing not turned on: these episodes don't all map to one show the same way. Use “Approve all as this show” to turn it on.";
+    }
+  }
   const settings =
-    remember && ch.parser !== "default" ? await readSettings() : null;
+    (remember && ch.parser !== "default") || auto
+      ? await readSettings()
+      : null;
   if (settings)
     await writeSettings({
       episodeShift: {
         ...settings.episodeShift,
-        [shiftKey(ch.id, name)]: shift,
+        [key]: auto ? auto.shift : shift,
       },
+      ...(auto
+        ? { autoPublish: { ...settings.autoPublish, [key]: auto.media } }
+        : {}),
     });
   await updateImports((s) => {
     for (const { b, saved } of results) {
@@ -702,6 +736,7 @@ export async function approveGroup(
       };
     }
     if (remember) s.names[normName(name)] = media;
+    if (auto) s.names[normName(name)] = auto.media;
   });
   if (added) updateTag(SOURCES_TAG);
   refresh();
@@ -714,6 +749,8 @@ export async function approveGroup(
       `${held} re-upload${held === 1 ? "" : "s"} or split part${held === 1 ? "" : "s"} of the same episode stay in review`,
     unusable &&
       `${unusable} stay in review (${mode === "guess" ? "they have other questions" : "no usable episode number"})`,
+    auto && "new episodes will now publish automatically",
+    autoNote,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -742,6 +779,30 @@ export async function rejectGroup(form: FormData) {
     }
   });
   refresh();
+}
+
+/** Stop publishing a show's new episodes automatically (they go back to review). */
+export async function stopAutoPublish(form: FormData) {
+  await requireAdmin();
+  const key = String(form.get("key") ?? "");
+  const settings = await readSettings();
+  if (!(key in settings.autoPublish)) return;
+  const autoPublish = { ...settings.autoPublish };
+  delete autoPublish[key];
+  await writeSettings({ autoPublish });
+  refresh();
+}
+
+/** Ask YouTube's hub to (re)send upload alerts for every import channel. */
+export async function subscribeAlertsNow(): Promise<ImportFormState> {
+  await requireAdmin();
+  const r = await subscribeAll();
+  refresh();
+  return r.errors.length
+    ? { error: `${r.ok} requested. ${r.errors.join("; ")}` }
+    : {
+        ok: `Requested alerts for ${r.ok} channels. YouTube confirms each one within a minute or so.`,
+      };
 }
 
 /** Re-check imported YouTube servers now. "apply" switches broken imported ones off; otherwise report only. */
