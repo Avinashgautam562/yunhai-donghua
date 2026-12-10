@@ -1,4 +1,5 @@
 import "server-only";
+import { mapLimit } from "../admin-data";
 
 /**
  * YouTube Data API v3 videos.list: up to 50 videos per call, 1 quota unit per call.
@@ -58,11 +59,15 @@ export async function videoDetails(
   if (!key) throw new Error("YOUTUBE_API_KEY is not set");
   const out = new Map<string, VideoInfo>();
   const unique = [...new Set(ids)];
-  for (let i = 0; i < unique.length; i += 50) {
+  const chunks: string[][] = [];
+  for (let i = 0; i < unique.length; i += 50)
+    chunks.push(unique.slice(i, i + 50));
+  // a few requests at a time: the daily re-check asks about thousands of videos
+  await mapLimit(chunks, 4, async (chunk) => {
     const url = new URL("https://www.googleapis.com/youtube/v3/videos");
     url.search = new URLSearchParams({
       part: "snippet,contentDetails,status",
-      id: unique.slice(i, i + 50).join(","),
+      id: chunk.join(","),
       maxResults: "50",
       key,
     }).toString();
@@ -92,7 +97,7 @@ export async function videoDetails(
         regionBlocked: r?.blocked ? [...r.blocked].sort() : null,
       });
     }
-  }
+  });
   return out;
 }
 
