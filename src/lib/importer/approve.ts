@@ -111,6 +111,8 @@ export async function approveGroupCore(
     (from != null && to != null && from > to)
   )
     return { error: "The EP range must be two whole numbers, low to high." };
+  const match = String(form.get("match") ?? "").trim().toLowerCase();
+  const exclude = String(form.get("exclude") ?? "").trim().toLowerCase();
   const inRange = (raw: number | null | undefined) =>
     (from == null && to == null) ||
     (raw != null && (from == null || raw >= from) && (to == null || raw <= to));
@@ -132,6 +134,10 @@ export async function approveGroupCore(
     const m = mode === "show" ? media : it.mediaId;
     const raw = mode === "show" ? channelEpisode(it) : it.episode;
     if (mode === "show" && !inRange(raw)) continue; // outside the range: stays in review, untouched
+    // optional title filters: one show name can cover two series that both start at EP1
+    const t = (it.title ?? "").toLowerCase();
+    if (match && !t.includes(match)) continue;
+    if (exclude && t.includes(exclude)) continue;
     const ep = raw == null ? NaN : mode === "show" ? raw + shift : raw;
     if (!m || !(ep >= 1)) unusable++;
     else plan.push({ it, media: m, episode: ep });
