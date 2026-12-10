@@ -53,25 +53,32 @@ export type Suggestion = {
 };
 
 /** Up to 7 quick suggestions while typing: shows on Yunhai first, AniList only to fill a short list. */
-export async function suggest(q: string): Promise<Suggestion[]> {
+export async function suggest(q: string): Promise<{ results: Suggestion[]; partial: boolean }> {
+  let partial = false;
   const catalogue = await getCatalogue().catch((e) => {
     console.error("[search] catalogue:", e);
+    partial = true;
     return [];
   });
   let list: Media[] = matchCatalogue(catalogue, q).slice(0, 7);
-  if (list.length < 4 && q.length >= 3) {
-    let more = await searchMedia(q, "").catch(() => [] as Media[]);
+  // two Chinese characters are already a full name (仙逆), two letters aren't
+  if (list.length < 4 && (q.length >= 3 || /\p{Script=Han}/u.test(q))) {
+    let more = await searchMedia(q, "").catch(() => {
+      partial = true;
+      return [] as Media[];
+    });
     const spaced = spacedPinyin(q);
     if (!more.length && spaced) more = await searchMedia(spaced, "").catch(() => [] as Media[]);
     const seen = new Set(list.map((m) => m.id));
     list = [...list, ...more.filter((m) => !seen.has(m.id))].slice(0, 7);
   }
   const index = await getSourceIndex().catch(() => ({}) as Record<number, unknown>);
-  return list.map((m) => ({
+  const results = list.map((m) => ({
     id: m.id,
     title: m.title.english || m.title.romaji || m.title.native || "Untitled",
     sub: [m.title.native, m.seasonYear, m.format?.replace("_", " ")].filter(Boolean).join(" · "),
     cover: m.coverImage.large,
     onYunhai: m.id in index,
   }));
+  return { results, partial };
 }
