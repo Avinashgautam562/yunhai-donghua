@@ -58,6 +58,13 @@ export type SourceRow = {
   uploader_url: string | null;
   thumbnail: string | null;
   created_at: string;
+  // migration 0005: what YouTube reported at the last check (null before the first check)
+  made_for_kids?: boolean | null;
+  region_allowed?: string[] | null;
+  region_blocked?: string[] | null;
+  checked_at?: string | null;
+  /** Set only when the daily re-check switched the server off (an admin switch-off leaves it empty). */
+  off_reason?: string | null;
 };
 
 export type EpisodeSummary = {

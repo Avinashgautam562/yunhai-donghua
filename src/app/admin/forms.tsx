@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import {
   PROVIDER_META,
   PROVIDERS,
@@ -17,6 +17,9 @@ import {
   deleteUser,
   runImportNow,
   approveImport,
+  approveShownImports,
+  recheckNow,
+  markImportSeen,
 } from "./actions";
 
 export const inputCls =
@@ -519,4 +522,74 @@ export function ApproveImportForm({
       )}
     </form>
   );
+}
+
+/** "Re-check now": report only, or switch broken imported servers off. */
+export function RecheckButtons() {
+  const [state, action, pending] = useActionState(recheckNow, null);
+  return (
+    <form action={action} className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <button
+          name="apply"
+          value="0"
+          disabled={pending}
+          className="rounded-lg border border-white/15 px-3 py-2 text-xs text-white/85 hover:text-jade disabled:opacity-60"
+        >
+          {pending ? "Checking…" : "Re-check now (report only)"}
+        </button>
+        <button
+          name="apply"
+          value="1"
+          disabled={pending}
+          title="Switch off imported servers whose video is gone, private, not embeddable or blocked everywhere. Nothing is deleted."
+          className="rounded-lg border border-cinnabar/40 px-3 py-2 text-xs text-cinnabar hover:text-white disabled:opacity-60"
+        >
+          Re-check and switch off broken
+        </button>
+      </div>
+      {state?.ok && <p className="text-sm text-jade">{state.ok}</p>}
+      {state?.error && <p className="text-sm text-gold">{state.error}</p>}
+    </form>
+  );
+}
+
+/** Approve the review-only matches listed on this page, in one go. */
+export function ApproveShownButton({
+  videoIds,
+  walked,
+}: {
+  videoIds: string[];
+  /** The "numbered straight through" view: the numbers were worked out, so say so. */
+  walked?: boolean;
+}) {
+  const [state, action, pending] = useActionState(approveShownImports, null);
+  if (!videoIds.length) return null;
+  return (
+    <form action={action} className="space-y-1">
+      {videoIds.map((v) => (
+        <input key={v} type="hidden" name="video" value={v} />
+      ))}
+      <button
+        disabled={pending}
+        className="rounded-lg bg-jade px-3 py-1.5 text-xs font-bold text-ink disabled:opacity-60"
+      >
+        {pending
+          ? "Adding…"
+          : walked
+            ? `Approve all ${videoIds.length} shown (worked-out numbers: spot-check a few first)`
+            : `Approve all ${videoIds.length} “would add” matches shown`}
+      </button>
+      {state?.ok && <p className="text-xs text-jade">{state.ok}</p>}
+      {state?.error && <p className="text-xs text-gold">{state.error}</p>}
+    </form>
+  );
+}
+
+/** Marks the import page as seen once it has been shown. */
+export function MarkImportSeen() {
+  useEffect(() => {
+    markImportSeen().catch(() => {});
+  }, []);
+  return null;
 }

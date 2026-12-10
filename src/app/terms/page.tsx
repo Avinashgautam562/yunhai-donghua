@@ -8,7 +8,7 @@ export const metadata = {
 
 export default function TermsPage() {
   return (
-    <LegalPage glyph="约" title="Terms of Use" updated="9 December 2026">
+    <LegalPage glyph="约" title="Terms of Use" updated="10 December 2026">
       <p>
         By using Yunhai (云海) you agree to these terms. If you don&apos;t
         agree, please don&apos;t use the site.
@@ -31,8 +31,27 @@ export default function TermsPage() {
           Episodes play from the official channels of the companies that publish
           them, or from sources Yunhai is licensed to use, inside those
           providers&apos; own players. Yunhai doesn&apos;t host or upload
-          episodes, and each video stays subject to its provider&apos;s terms
-          (for example YouTube&apos;s Terms of Service).
+          episodes, and each video stays subject to its provider&apos;s terms.
+        </li>
+        <li>
+          Yunhai uses YouTube API Services. By using Yunhai you agree to be
+          bound by the{" "}
+          <a
+            href="https://www.youtube.com/t/terms"
+            target="_blank"
+            rel="noreferrer"
+          >
+            YouTube Terms of Service
+          </a>
+          . See our <Link href="/privacy">Privacy Policy</Link> and the{" "}
+          <a
+            href="http://www.google.com/policies/privacy"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Google Privacy Policy
+          </a>{" "}
+          for how information is handled.
         </li>
         <li>
           Episodes can disappear or change at any time if the provider removes

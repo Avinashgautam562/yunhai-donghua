@@ -9,7 +9,7 @@ export const metadata = {
 
 export default function PrivacyPage() {
   return (
-    <LegalPage glyph="私" title="Privacy Policy" updated="9 December 2026">
+    <LegalPage glyph="私" title="Privacy Policy" updated="10 December 2026">
       <p>
         Yunhai (云海) is a donghua guide: airing schedules, show information and
         episodes from official channels. This page explains what we store about
@@ -93,6 +93,54 @@ export default function PrivacyPage() {
         <li>
           <strong>YouTube and other video providers</strong> play episodes, as
           described above.
+        </li>
+      </ul>
+
+      <h2>YouTube API Services</h2>
+      <p>
+        Yunhai uses YouTube API Services to find episodes on official YouTube
+        channels, to check that each video can still be played, and to show
+        episodes in YouTube&apos;s embedded player. By watching a YouTube video
+        on Yunhai you also agree to the{" "}
+        <a
+          href="https://www.youtube.com/t/terms"
+          target="_blank"
+          rel="noreferrer"
+        >
+          YouTube Terms of Service
+        </a>
+        , and Google&apos;s handling of your information is described in the{" "}
+        <a
+          href="http://www.google.com/policies/privacy"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Google Privacy Policy
+        </a>
+        .
+      </p>
+      <ul>
+        <li>
+          <strong>What we get from YouTube:</strong> public information about
+          videos only: video ID, title, channel name, thumbnail address, length,
+          whether the video is public and embeddable, whether it&apos;s made for
+          kids, and the countries where it can or can&apos;t be played. We
+          don&apos;t access your YouTube or Google account through the YouTube
+          API, and we don&apos;t send YouTube anything about you.
+        </li>
+        <li>
+          <strong>How we use and store it:</strong> to list episodes and pick a
+          working player. For videos shown on Yunhai this information is
+          refreshed from YouTube every day; titles of videos we don&apos;t use
+          are deleted after 30 days. It isn&apos;t sold or shared with anyone.
+        </li>
+        <li>
+          <strong>The player:</strong> videos load in YouTube&apos;s
+          privacy-enhanced mode (youtube-nocookie.com), so YouTube sets no
+          cookies until you press play. After that, YouTube may store or read
+          cookies and similar data on your device under Google&apos;s Privacy
+          Policy. For videos marked as made for kids, Yunhai adds no tracking of
+          its own to the player.
         </li>
       </ul>
 

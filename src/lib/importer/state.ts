@@ -30,6 +30,44 @@ export type ImportItem = {
   updatedAt: string;
 };
 
+export type ChannelRun = {
+  id: string;
+  seen: number;
+  added: number;
+  pending: number;
+  waiting: number;
+  skipped: number;
+  error?: string;
+};
+
+/** What the daily re-check of imported servers found (see recheck.ts). */
+export type RecheckSummary = {
+  at: string;
+  applied: boolean; // false = report only, nothing changed
+  checked: number;
+  switchedOff: {
+    videoId: string;
+    mediaId: number;
+    episode: number;
+    reason: string;
+  }[];
+  restored: { videoId: string; mediaId: number; episode: number }[];
+  regionChanged: {
+    videoId: string;
+    mediaId: number;
+    episode: number;
+    note: string;
+  }[];
+  /** Manually added YouTube servers that look broken: reported only, never changed. */
+  manualProblems: {
+    videoId: string;
+    mediaId: number;
+    episode: number;
+    reason: string;
+  }[];
+  error?: string;
+};
+
 export type ImportRun = {
   at: string;
   mode: "feed" | "api";
@@ -38,6 +76,10 @@ export type ImportRun = {
   pending: number;
   waiting: number;
   errors: string[];
+  channels?: ChannelRun[];
+  /** Titles cleared from settled uploads older than 30 days (YouTube API data limits). */
+  titlesCleared?: number;
+  recheck?: RecheckSummary;
 };
 
 export type ImportState = {
@@ -47,6 +89,19 @@ export type ImportState = {
   /** Channels whose whole back catalogue has been read with the API key. */
   fullyImported: string[];
   runs: ImportRun[];
+};
+
+/** Small admin settings kept in import_meta (no migration needed). */
+export type ImportSettings = {
+  /** The daily re-check switches broken imported servers off (true) or only reports them (false). */
+  recheckApply: boolean;
+  /** When the admin last opened /admin/import, for "new since your last visit". */
+  seenAt: string | null;
+  /**
+   * New channels only: "<channelId>:<name key>" → site episode minus the channel's own number, learned when
+   * the admin approves with "Always use this show" (e.g. iQIYI's 逆天邪神 年番 EP64 = episode 33 → -31).
+   */
+  episodeShift: Record<string, number>;
 };
 
 const FILE = path.join(process.cwd(), "data", "imports.json");
@@ -187,6 +242,70 @@ async function save(before: ImportState, after: ImportState) {
     const { error } = await db.from("import_meta").upsert(meta);
     if (error) throw new Error(`import_meta: ${error.message}`);
   }
+}
+
+/** One import_meta value (or a key in data/imports.json without a database). */
+async function metaGet<T>(key: string): Promise<T | null> {
+  if (!sourcesAdminEnabled) {
+    try {
+      const s = JSON.parse(await fs.readFile(FILE, "utf8"));
+      return (s[`meta_${key}`] as T) ?? null;
+    } catch {
+      return null;
+    }
+  }
+  const { data, error } = await adminDb()
+    .from("import_meta")
+    .select("value")
+    .eq("key", key)
+    .maybeSingle();
+  if (error) throw new Error(`import_meta: ${error.message}`);
+  return (data?.value as T) ?? null;
+}
+
+async function metaSet(key: string, value: unknown) {
+  if (!sourcesAdminEnabled) {
+    let s: Record<string, unknown> = {};
+    try {
+      s = JSON.parse(await fs.readFile(FILE, "utf8"));
+    } catch {}
+    await fs.mkdir(path.dirname(FILE), { recursive: true });
+    await fs.writeFile(
+      FILE,
+      JSON.stringify({ ...s, [`meta_${key}`]: value }, null, 1),
+    );
+    return;
+  }
+  const { error } = await adminDb().from("import_meta").upsert({ key, value });
+  if (error) throw new Error(`import_meta: ${error.message}`);
+}
+
+export async function readSettings(): Promise<ImportSettings> {
+  return {
+    recheckApply: false,
+    seenAt: null,
+    episodeShift: {},
+    ...((await metaGet<Partial<ImportSettings>>("settings")) ?? {}),
+  };
+}
+
+export async function writeSettings(patch: Partial<ImportSettings>) {
+  const next = { ...(await readSettings()), ...patch };
+  await metaSet("settings", next);
+  return next;
+}
+
+/** The latest re-check (cron or "Re-check now"), at most 50 entries per list. */
+export const readLastRecheck = () => metaGet<RecheckSummary>("last_recheck");
+export async function writeLastRecheck(r: RecheckSummary) {
+  const small = Object.fromEntries(
+    Object.entries(r).map(([k, v]) => [
+      k,
+      Array.isArray(v) ? v.slice(0, 50) : v,
+    ]),
+  ) as RecheckSummary;
+  await metaSet("last_recheck", small);
+  return small;
 }
 
 let queue: Promise<unknown> = Promise.resolve();

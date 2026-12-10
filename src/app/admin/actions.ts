@@ -14,8 +14,17 @@ import { STORE_TAG, updateStore } from "@/lib/store";
 import { adminDb, sourcesAdminEnabled, SOURCES_TAG } from "@/lib/sources";
 import { adapterFor, AVAILABILITY_TAG } from "@/lib/providers";
 import { allSources, checkSources, getUser } from "@/lib/admin-data";
-import { runImport, saveImported } from "@/lib/importer";
-import { readImports, updateImports } from "@/lib/importer/state";
+import { runImport, saveImported, shiftKey } from "@/lib/importer";
+import { IMPORT_CHANNELS } from "@/lib/importer/channels";
+import { parseTitleFor } from "@/lib/importer/parse";
+import {
+  readImports,
+  readSettings,
+  updateImports,
+  writeLastRecheck,
+  writeSettings,
+} from "@/lib/importer/state";
+import { recheckSources } from "@/lib/importer/recheck";
 import { normName } from "@/lib/importer/parse";
 import { PROVIDER_META } from "@/lib/providers/meta";
 
@@ -246,6 +255,7 @@ export async function toggleSource(form: FormData) {
     .update({
       is_active: on,
       ...(on ? {} : { is_default: false }),
+      off_reason: null, // the admin decided: the daily re-check won't switch it back
       updated_at: new Date().toISOString(),
     })
     .eq("id", id);
@@ -263,6 +273,7 @@ export async function makeDefaultSource(form: FormData) {
     .update({
       is_default: true,
       is_active: true,
+      off_reason: null,
       updated_at: new Date().toISOString(),
     })
     .eq("id", id);
@@ -302,6 +313,7 @@ export async function switchOffBroken(): Promise<void> {
     .update({
       is_active: false,
       is_default: false,
+      off_reason: null, // switched off by the admin: never switched back on automatically
       updated_at: new Date().toISOString(),
     })
     .in("id", broken);
@@ -365,7 +377,7 @@ export async function runImportNow(
   if (r.added) updateTag(SOURCES_TAG);
   refresh(); // show the new lists on this page
   const parts = [
-    `Looked at ${r.seen} new uploads`,
+    `Looked at ${r.seen} uploads`,
     `${r.added} added`,
     r.pending && `${r.pending} need your review`,
     r.waiting && `${r.waiting} not embeddable yet (retried next run)`,
@@ -396,6 +408,20 @@ export async function approveImport(
   const saved = await saveImported(item, media, episode);
   if (typeof saved === "object") return { error: saved.error };
   const remember = form.get("remember") === "on" && item.name;
+  // new channels: remember how this channel's numbers map onto the site's (e.g. EP64 → episode 33)
+  const ch = IMPORT_CHANNELS.find((c) => c.id === item.channelId);
+  if (remember && ch && ch.parser !== "default" && item.title) {
+    const p = parseTitleFor(item.title, ch.parser);
+    if (p.kind === "episode") {
+      const settings = await readSettings();
+      await writeSettings({
+        episodeShift: {
+          ...settings.episodeShift,
+          [shiftKey(ch.id, item.name!)]: episode - p.episode,
+        },
+      });
+    }
+  }
   await updateImports((s) => {
     s.items[videoId] = {
       ...item,
@@ -437,4 +463,97 @@ export async function rejectImport(form: FormData) {
     }
   });
   redirect("/admin/import");
+}
+
+/**
+ * Approve every "Review-only channel: would add as …" (or, in that view, "Numbered straight through") item
+ * on the current page (at most 50 per click).
+ * Each one still goes through the same checks as a single approval.
+ */
+export async function approveShownImports(
+  _: ImportFormState,
+  form: FormData,
+): Promise<ImportFormState> {
+  await requireAdmin();
+  const ids = form.getAll("video").map(String).slice(0, 50);
+  const items = (await readImports()).items;
+  let added = 0;
+  let dup = 0;
+  const failed: string[] = [];
+  const done: string[] = [];
+  for (const id of ids) {
+    const it = items[id];
+    if (
+      !it ||
+      it.status !== "pending" ||
+      !it.mediaId ||
+      !it.episode ||
+      !(
+        it.reason?.startsWith("Review-only channel") ||
+        it.reason?.startsWith("Numbered straight through")
+      )
+    )
+      continue;
+    const saved = await saveImported(it, it.mediaId, it.episode);
+    if (typeof saved === "object") {
+      failed.push(
+        `${it.showTitle ?? it.mediaId} ep ${it.episode}: ${saved.error}`,
+      );
+      continue;
+    }
+    if (saved === "added") added++;
+    else dup++;
+    done.push(id);
+  }
+  await updateImports((s) => {
+    const now = new Date().toISOString();
+    for (const id of done)
+      s.items[id] = {
+        ...s.items[id],
+        status: "added",
+        reason: undefined,
+        updatedAt: now,
+      };
+  });
+  if (added) updateTag(SOURCES_TAG);
+  refresh();
+  const msg = `${added} added${dup ? `, ${dup} were already servers` : ""}.`;
+  return failed.length
+    ? {
+        error: `${msg} Not added: ${failed.slice(0, 5).join("; ")}${failed.length > 5 ? ` … +${failed.length - 5}` : ""}`,
+      }
+    : { ok: msg };
+}
+
+/** Re-check imported YouTube servers now. "apply" switches broken imported ones off; otherwise report only. */
+export async function recheckNow(
+  _: ImportFormState,
+  form: FormData,
+): Promise<ImportFormState> {
+  await requireAdmin();
+  if (!process.env.YOUTUBE_API_KEY) return { error: "Needs YOUTUBE_API_KEY." };
+  const apply = form.get("apply") === "1";
+  const r = await recheckSources({ switchOff: apply });
+  await writeLastRecheck(r);
+  if (apply && (r.switchedOff.length || r.restored.length))
+    updateTag(SOURCES_TAG);
+  refresh();
+  const msg = `Checked ${r.checked} YouTube servers: ${r.switchedOff.length} ${apply ? "switched off" : "would be switched off"}, ${r.restored.length} ${apply ? "back on" : "would come back"}, ${r.regionChanged.length} region changes, ${r.manualProblems.length} manual servers look broken.`;
+  return r.error ? { error: `${msg} Problem: ${r.error}` } : { ok: msg };
+}
+
+/** Daily cron: switch broken imported servers off (on) or only report them (off). */
+export async function setRecheckApply(form: FormData) {
+  await requireAdmin();
+  await writeSettings({ recheckApply: form.get("on") === "1" });
+  refresh();
+}
+
+/** Remember when the admin last looked at the import page ("new since your last visit"). */
+export async function markImportSeen() {
+  await requireAdmin();
+  const { seenAt } = await readSettings();
+  // only move forward once a minute, so a reload doesn't hide what was just shown
+  if (!seenAt || Date.now() - Date.parse(seenAt) > 60_000)
+    await writeSettings({ seenAt: new Date().toISOString() });
 }

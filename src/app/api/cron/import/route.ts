@@ -1,10 +1,19 @@
 import { revalidateTag } from "next/cache";
 import { connection } from "next/server";
 import { runImport } from "@/lib/importer";
+import { recheckSources } from "@/lib/importer/recheck";
+import {
+  readSettings,
+  updateImports,
+  writeLastRecheck,
+} from "@/lib/importer/state";
 import { SOURCES_TAG } from "@/lib/sources";
 
+// a daily run is ~30 s; the first back-catalogue import of a channel should be run from /admin/import locally
+export const maxDuration = 300;
+
 /**
- * Scheduled import, e.g. a Vercel Cron job calling this every few hours.
+ * Scheduled import (Vercel Cron, daily), then the re-check of existing YouTube servers.
  * Requires CRON_SECRET (sent as "Authorization: Bearer <secret>"); without it the route is off.
  */
 export async function GET(req: Request) {
@@ -13,6 +22,35 @@ export async function GET(req: Request) {
   if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`)
     return new Response("Not found", { status: 404 });
   const run = await runImport();
+  if (process.env.YOUTUBE_API_KEY) {
+    // report-only until the admin turns "switch off broken servers" on at /admin/import
+    const { recheckApply } = await readSettings();
+    const recheck = await recheckSources({ switchOff: recheckApply }).catch((e) => ({
+      at: new Date().toISOString(),
+      applied: false,
+      checked: 0,
+      switchedOff: [],
+      restored: [],
+      regionChanged: [],
+      manualProblems: [],
+      error: e instanceof Error ? e.message : String(e),
+    }));
+    const small = await writeLastRecheck(recheck);
+    run.recheck = small;
+    await updateImports((s) => {
+      const last = s.runs.findLast((r) => r.at === run.at);
+      if (last)
+        last.recheck = {
+          ...small,
+          switchedOff: small.switchedOff.slice(0, 10),
+          restored: small.restored.slice(0, 10),
+          regionChanged: small.regionChanged.slice(0, 10),
+          manualProblems: small.manualProblems.slice(0, 10),
+        };
+    });
+    if (recheck.switchedOff.length || recheck.restored.length)
+      revalidateTag(SOURCES_TAG, { expire: 0 });
+  }
   if (run.added) revalidateTag(SOURCES_TAG, { expire: 0 });
   return Response.json(run);
 }

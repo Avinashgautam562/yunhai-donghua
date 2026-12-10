@@ -91,3 +91,185 @@ export const normName = (s: string) =>
 /** The name without a season marker: "星河至尊第二季" / "少年白马醉春风2" → base, for a wider search. */
 export const baseName = (s: string) =>
   s.replace(/\s*(第([一二三四五六七八九十]|\d{1,2})季|\d{1,2})$/, "").trim();
+
+// ── per-channel title readers (Tencent, iQIYI, iQIYI Anime Asia) ────────────────────────────────────
+// The default parseTitle above is kept exactly as it was for Youku and Bilibili.
+
+export type TitleParser = "default" | "tencent" | "iqiyi" | "iqiyiAsia";
+
+/** "六十三" / "一百零八" → 63 / 108 (up to 9999). */
+export function cnNumber(s: string): number | null {
+  if (/^\d+$/.test(s)) return Number(s);
+  const unit: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
+  let total = 0;
+  let digit = 0;
+  for (const ch of s) {
+    if (ch === "零" || ch === "〇") continue;
+    if (CN_DIGIT[ch] && ch !== "十") digit = CN_DIGIT[ch];
+    else if (ch === "两") digit = 2;
+    else if (unit[ch]) {
+      total += (digit || 1) * unit[ch];
+      digit = 0;
+    } else return null;
+  }
+  const n = total + digit;
+  return n > 0 ? n : null;
+}
+
+/** Episode number from "EP 168", "Ep01", "第63集", "第六十三集", "Episode 5". */
+export function episodeNumber(s: string): number | null {
+  const ascii =
+    s.match(/\bEP\.?\s*(\d{1,4})\b/i) ?? s.match(/\bEpisode\s*(\d{1,4})\b/i);
+  if (ascii) return Number(ascii[1]);
+  const zh = s.match(
+    /第\s*([\d零〇一二两三四五六七八九十百千]{1,8})\s*[话話集]/,
+  );
+  return zh ? cnNumber(zh[1]) : null;
+}
+
+const TAG = /【([^】]*)】/g;
+const tagsOf = (t: string) => [...t.matchAll(TAG)].map((m) => m[1].trim());
+const stripTags = (t: string) =>
+  t.replace(TAG, " ").replace(/\s+/g, " ").trim();
+const segments = (t: string) =>
+  stripTags(t)
+    .split(/[|｜]/)
+    .map((s) => s.trim());
+const IS_BRAND = /腾讯视频|爱奇艺|iQIYI|WeTV/i;
+
+const languageOf = (title: string, fallback: string) =>
+  /ENG(LISH)?\s?DUB/i.test(title)
+    ? "English dub"
+    : /MULTI[\s-]?SUB|MUTISUB/i.test(title)
+      ? "Chinese · multi-sub"
+      : /ENG\s?SUB|English sub/i.test(title)
+        ? "Chinese · English sub"
+        : fallback;
+
+/** 《仙逆》Renegade Immortal EP 168 · 【会员抢先看】MULTI SUB《大王饶命 第3季》Master's Mercy 3 EP10 */
+function parseTencent(title: string): ParsedTitle {
+  if (NOT_EPISODE.test(title))
+    return { kind: "skip", reason: "Trailer, clip or compilation" };
+  if (/剧场版|\bmovie\b/i.test(title))
+    return { kind: "skip", reason: "A film, not a series episode" };
+  const name = title.match(/《([^》]{1,40})》/)?.[1]?.trim();
+  if (!name || !HAN.test(name))
+    return { kind: "skip", reason: "No show name in the title" };
+  const episode = episodeNumber(title);
+  if (!episode)
+    return { kind: "skip", reason: "No episode number in the title" };
+  // English name: the text after 》 up to the episode number or the next "|"
+  const after = title.split("》")[1] ?? "";
+  const english =
+    after
+      .split(/[|｜]/)[0]
+      .replace(/\bEP\.?\s*\d+.*$/i, "")
+      .replace(/MULTI[\s-]?SUB/gi, "")
+      .trim() || null;
+  return {
+    kind: "episode",
+    name,
+    english: english && /[a-z]{3}/i.test(english) ? english : null,
+    episode,
+    language: languageOf(title, "Chinese · multi-sub"),
+  };
+}
+
+/** 【限时免费】逆天邪神 年番 | EP64：… · 【Free】| 太古神尊 | EP05：… · 万界至尊 | EP174：… */
+function parseIqiyi(title: string): ParsedTitle {
+  const tags = tagsOf(title);
+  // 【抢先看】 here is an ~8-minute early cut of the next episode, not the episode (unlike Tencent's 【会员抢先看】)
+  if (tags.some((t) => /^抢先看$/.test(t)))
+    return {
+      kind: "skip",
+      reason: "Early preview cut (抢先看), not the full episode",
+    };
+  if (
+    NOT_EPISODE.test(title) ||
+    /全集|即将上线|\bS\d+\s*[-~–—]\s*S\d+\b|\bPV\b/i.test(title)
+  )
+    return { kind: "skip", reason: "Trailer, clip or compilation" };
+  const segs = segments(title);
+  const at = segs.findIndex((s) => episodeNumber(s) != null);
+  if (at < 0) return { kind: "skip", reason: "No episode number in the title" };
+  const episode = episodeNumber(segs[at])!;
+  // the show name is the segment before the episode one (or the text before "EP" in the same segment)
+  let name =
+    segs
+      .slice(0, at)
+      .reverse()
+      .find((s) => s && !IS_BRAND.test(s)) ?? "";
+  if (!name)
+    name = segs[at].replace(/\s*(EP\.?\s*\d+|第.+?[话話集]).*$/i, "").trim();
+  name = name.replace(/[《》]/g, "").trim(); // some uploads write 《name》 | EP1
+  if (!name || !HAN.test(name))
+    return { kind: "skip", reason: "No show name in the title" };
+  return {
+    kind: "episode",
+    name,
+    english: null,
+    episode,
+    language: languageOf(title, "Chinese"),
+  };
+}
+
+/** The Great Ruler 2 | EP48 | iQIYI Anime Asia · Against the Gods Ⅱ | EP33 · 【END】Golden Curse | EP16 */
+function parseIqiyiAsia(title: string): ParsedTitle {
+  if (
+    NOT_EPISODE.test(title) ||
+    /collection|chapter|anime film|season one|\bS\d+\s*[-~–—]\s*S\d+\b/i.test(
+      title,
+    )
+  )
+    return {
+      kind: "skip",
+      reason: "Trailer, film, chapter cut or compilation",
+    };
+  const segs = segments(title);
+  const at = segs.findIndex((s) => /^EP\.?\s*\d{1,4}$/i.test(s));
+  if (at < 0) return { kind: "skip", reason: "No episode number in the title" };
+  const english = segs
+    .slice(0, at)
+    .reverse()
+    .find((s) => s && !IS_BRAND.test(s))
+    ?.normalize("NFKC")
+    .trim();
+  if (!english || !/[a-z]{3}/i.test(english))
+    return { kind: "skip", reason: "No show name in the title" };
+  return {
+    kind: "episode",
+    name: english,
+    english,
+    episode: episodeNumber(segs[at])!,
+    language: languageOf(title, "Chinese · English sub"),
+  };
+}
+
+/** Read a title with the channel's own rules. "default" is the original parser, unchanged. */
+export function parseTitleFor(title: string, parser: TitleParser): ParsedTitle {
+  switch (parser) {
+    case "tencent":
+      return parseTencent(title);
+    case "iqiyi":
+      return parseIqiyi(title);
+    case "iqiyiAsia":
+      return parseIqiyiAsia(title);
+    default:
+      return parseTitle(title);
+  }
+}
+
+/** "The Great Ruler 2" / "Against the Gods II" / "X Season 3" / "X 2nd Season" / "X S2" → base + season (1 if none). */
+export function englishSeason(s: string): { base: string; season: number } {
+  const t = s.normalize("NFKC").trim();
+  const roman: Record<string, number> = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6 };
+  const m =
+    t.match(/^(.*?)[\s:]+season\s*(\d{1,2})$/i) ??
+    t.match(/^(.*?)[\s:]+(\d{1,2})(?:st|nd|rd|th)\s+season$/i) ??
+    t.match(/^(.*?)\s*\bS(\d{1,2})$/) ??
+    t.match(/^(.*?)\s+(\d{1,2})$/) ??
+    t.match(/^(.*?)\s+(II|III|IV|V|VI)$/i);
+  if (!m || !m[1].trim()) return { base: t, season: 1 };
+  const n = /^\d+$/.test(m[2]) ? Number(m[2]) : roman[m[2].toLowerCase()];
+  return { base: m[1].trim(), season: n ?? 1 };
+}

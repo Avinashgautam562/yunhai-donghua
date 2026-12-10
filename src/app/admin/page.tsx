@@ -14,6 +14,7 @@ import { getAdminSourceCounts } from "@/lib/sources";
 import { titleOf } from "@/lib/format";
 import { SectionTitle } from "@/components/ui";
 import { inputCls } from "./forms";
+import { readImports, readSettings } from "@/lib/importer/state";
 import { Bars, Panel, SetupNote, Stat } from "./ui";
 import {
   adminDataEnabled,
@@ -208,6 +209,18 @@ async function Overview() {
     return <SetupNote error={e} />;
   }
   const [users, bookmarks, history, sources] = data;
+  // import notifications: new episodes since the import page was last opened
+  const [imports, importSettings] = await Promise.all([
+    readImports().catch(() => null),
+    readSettings().catch(() => null),
+  ]);
+  const importItems = imports ? Object.values(imports.items) : [];
+  const seenAt = importSettings?.seenAt ?? "";
+  const newEpisodes = importItems.filter(
+    (i) => i.status === "added" && i.updatedAt > seenAt,
+  ).length;
+  const toReview = importItems.filter((i) => i.status === "pending").length;
+  const lastImport = imports?.runs.at(-1);
 
   const newWeek = users.filter((u) => daysAgo(u.createdAt) <= 7).length;
   const activeWeek = users.filter((u) => daysAgo(u.lastSignInAt) <= 7).length;
@@ -266,6 +279,30 @@ async function Overview() {
 
   return (
     <div className="space-y-4">
+      {imports && (
+        <Link
+          href="/admin/import"
+          className="glass flex flex-wrap items-center gap-x-4 gap-y-1 rounded-2xl px-4 py-3 text-sm transition hover:border-jade/40"
+        >
+          <span className="font-semibold text-white">Import</span>
+          <span className={newEpisodes ? "text-jade" : "text-mist/60"}>
+            {newEpisodes} new episode{newEpisodes === 1 ? "" : "s"} since your
+            last visit
+          </span>
+          <span className={toReview ? "text-gold" : "text-mist/60"}>
+            {toReview} to review
+          </span>
+          {lastImport && (
+            <span
+              className={
+                lastImport.errors.length ? "text-cinnabar" : "text-mist/50"
+              }
+            >
+              last run {lastImport.errors.length ? "had problems" : "ok"}
+            </span>
+          )}
+        </Link>
+      )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat
           label="Users"
