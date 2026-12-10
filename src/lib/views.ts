@@ -9,8 +9,10 @@ import {
   type Store,
 } from "./store";
 import {
+  adminDb,
   getEpisodeSources,
   getSourceIndex,
+  sourcesAdminEnabled,
   SOURCES_TAG,
   type EpisodeSummary,
 } from "./sources";
@@ -267,19 +269,93 @@ export async function getWatchView(id: number, episode: number) {
   cacheTag(STORE_TAG, SOURCES_TAG);
   cacheLife("hours");
 
-  const [media, index] = await Promise.all([getMedia(id), getSourceIndex()]);
+  const [media, index, store] = await Promise.all([
+    getMedia(id),
+    getSourceIndex(),
+    getStore(),
+  ]);
   if (!media) return null;
   const episodes = index[id] ?? [];
   const i = episodes.findIndex((e) => e.episode === episode);
   if (i === -1) return null;
   const sources = await getEpisodeSources(id, episode);
   if (!sources.length) return null;
+  const next = episodes[i + 1] ?? null;
   return {
     media,
     episode,
     sources,
     prev: episodes[i - 1] ?? null,
-    next: episodes[i + 1] ?? null,
+    next,
     episodes,
+    // nothing newer on Yunhai yet: what has aired in China, and when it usually turns up here
+    coming: next ? null : await comingNext(media, store, episodes, episode),
   };
+}
+
+export type Coming = {
+  /** Aired in China, not on Yunhai yet (site numbering). */
+  aired: { episode: number; airedAt: number; expectedAt: number | null } | null;
+  /** The next episode still to air in China. */
+  upcoming: { episode: number; airsAt: number } | null;
+  /** Typical days from airing in China to the free official upload, for this show. */
+  lagDays: number | null;
+};
+
+/**
+ * After the newest episode on Yunhai: the next one that aired in China, and an estimate of when the official
+ * channel posts it free, from this show's own history (air time on AniList vs. upload time on YouTube).
+ */
+async function comingNext(
+  media: Media & { recentEpisodes: { episode: number; airingAt: number }[] },
+  store: Store,
+  onSite: EpisodeSummary[],
+  episode: number,
+): Promise<Coming | null> {
+  const offset = store.shows[media.id]?.offset ?? 0;
+  const have = new Set(onSite.map((e) => e.episode));
+  const airedAt = new Map(
+    media.recentEpisodes.map((a) => [a.episode + offset, a.airingAt * 1000]),
+  );
+  const firstMissing = [...airedAt.keys()]
+    .filter((ep) => ep > episode && !have.has(ep))
+    .sort((a, b) => a - b)[0];
+  const upcoming = media.nextAiringEpisode
+    ? {
+        episode: media.nextAiringEpisode.episode + offset,
+        airsAt: media.nextAiringEpisode.airingAt * 1000,
+      }
+    : null;
+  if (firstMissing == null && !upcoming) return null;
+
+  let lagDays: number | null = null;
+  if (sourcesAdminEnabled) {
+    const { data } = await adminDb()
+      .from("import_items")
+      .select("episode,published_at")
+      .eq("media_id", media.id)
+      .eq("status", "added")
+      .in("episode", [...airedAt.keys()]);
+    const lags = ((data ?? []) as { episode: number; published_at: string | null }[])
+      .map((r) =>
+        r.published_at
+          ? (Date.parse(r.published_at) - (airedAt.get(r.episode) ?? NaN)) / 86400_000
+          : NaN,
+      )
+      .filter((d) => Number.isFinite(d) && d > -1 && d < 120)
+      .sort((a, b) => a - b);
+    if (lags.length >= 2) lagDays = Math.max(0, lags[Math.floor(lags.length / 2)]);
+  }
+  const aired =
+    firstMissing == null
+      ? null
+      : {
+          episode: firstMissing,
+          airedAt: airedAt.get(firstMissing)!,
+          expectedAt:
+            lagDays == null
+              ? null
+              : airedAt.get(firstMissing)! + lagDays * 86400_000,
+        };
+  return { aired, upcoming, lagDays };
 }

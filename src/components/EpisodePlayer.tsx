@@ -1,9 +1,32 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { PROVIDER_META, type PlayableSource } from "@/lib/providers/meta";
 import { useHydrated } from "@/lib/guest-store";
+import type { Coming } from "@/lib/views";
+import {
+  autoplayNext,
+  clearProgress,
+  clock,
+  resumeAt,
+  saveProgress,
+  setAutoplayNext,
+} from "@/lib/watch-prefs";
+import { watchYouTube } from "@/lib/youtube-iframe-api";
+import { ComingNote } from "./ComingNote";
 import { LiveIframe } from "./LiveIframe";
+import { useTheatre } from "./WatchLayout";
+
+/** What the player needs to know about the episode around it. */
+export type EpisodeContext = {
+  mediaId: number;
+  episode: number;
+  next: { episode: number; href: string } | null;
+  showHref: string;
+  coming: Coming | null;
+};
 
 const PREF_KEY = "yunhai:server-pref:v1";
 type Pref = { provider: string; language: string };
@@ -36,9 +59,11 @@ function initialSource(sources: PlayableSource[]) {
 export function EpisodePlayer({
   sources,
   title,
+  ctx,
 }: {
   sources: PlayableSource[];
   title: string;
+  ctx: EpisodeContext;
 }) {
   const hydrated = useHydrated();
   if (!hydrated)
@@ -47,17 +72,52 @@ export function EpisodePlayer({
         <div className="h-full w-full animate-pulse bg-white/[0.03]" />
       </PlayerFrame>
     );
-  return <Player sources={sources} title={title} />;
+  return <Player sources={sources} title={title} ctx={ctx} />;
+}
+
+/** Arrived here from the previous episode's countdown: start playing straight away. */
+function takeAutoplayFlag() {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("autoplay") !== "1") return false;
+  url.searchParams.delete("autoplay");
+  window.history.replaceState(window.history.state, "", url);
+  return true;
+}
+
+/** YouTube embed with the player API on, and where to start. */
+function youtubeSrc(embedUrl: string, start: number, autoplay: boolean) {
+  const u = new URL(embedUrl);
+  u.searchParams.set("enablejsapi", "1");
+  u.searchParams.set("origin", window.location.origin);
+  if (start > 0) u.searchParams.set("start", String(start));
+  if (autoplay) u.searchParams.set("autoplay", "1");
+  return u.toString();
 }
 
 function Player({
   sources,
   title,
+  ctx,
 }: {
   sources: PlayableSource[];
   title: string;
+  ctx: EpisodeContext;
 }) {
+  const { mediaId, episode } = ctx;
   const [currentId, setCurrentId] = useState(() => initialSource(sources));
+  const [autoStart] = useState(takeAutoplayFlag);
+  const [start, setStart] = useState(() => resumeAt(mediaId, episode));
+  const [resumed, setResumed] = useState(start > 0);
+  const [ended, setEnded] = useState(false);
+  const theatre = useTheatre();
+  const progress = useCallback(
+    (t: number, d: number) => saveProgress(mediaId, episode, t, d),
+    [mediaId, episode],
+  );
+  const finished = useCallback(() => {
+    clearProgress(mediaId, episode);
+    setEnded(true);
+  }, [mediaId, episode]);
   const [failed, setFailed] = useState<string | null>(null);
   // stable callbacks, so the players' effects (timers, the HLS stream) don't restart on re-render
   const onStuck = useCallback(
@@ -83,6 +143,7 @@ function Player({
 
   function choose(s: PlayableSource) {
     setFailed(null);
+    setEnded(false);
     setCurrentId(s.id);
     try {
       localStorage.setItem(
@@ -111,20 +172,69 @@ function Player({
           <Problem message={problem} fallback={fallback} onSwitch={choose} />
         ) : meta.kind === "iframe" ? (
           <EmbedPlayer
-            key={current.id}
+            key={`${current.id}:${start}`}
             source={current}
             title={title}
             onStuck={onStuck}
+            start={start}
+            autoplay={autoStart}
+            onProgress={progress}
+            onEnded={finished}
           />
         ) : (
           <FilePlayer
-            key={current.id}
+            key={`${current.id}:${start}`}
             source={current}
             title={title}
             onFail={onFail}
+            start={start}
+            autoplay={autoStart}
+            onProgress={progress}
+            onEnded={finished}
+          />
+        )}
+        {ended && !problem && (
+          <EndScreen
+            ctx={ctx}
+            onReplay={() => {
+              setEnded(false);
+              setResumed(false);
+              setStart(0);
+            }}
           />
         )}
       </PlayerFrame>
+
+      {(resumed || theatre) && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-mist/60">
+          <span>
+            {resumed && start > 0 && (
+              <>
+                Picked up where you left off ({clock(start)}) ·{" "}
+                <button
+                  onClick={() => {
+                    clearProgress(mediaId, episode);
+                    setResumed(false);
+                    setStart(0);
+                  }}
+                  className="font-semibold text-gold hover:text-white"
+                >
+                  Start over
+                </button>
+              </>
+            )}
+          </span>
+          {theatre && (
+            <button
+              onClick={theatre.toggle}
+              className="rounded-lg border border-white/10 px-2.5 py-1 text-mist/70 hover:border-white/25 hover:text-white"
+              title="Theatre mode: a wider player"
+            >
+              {theatre.on ? "⊟ Default view" : "⊞ Theatre mode"}
+            </button>
+          )}
+        </div>
+      )}
 
       <ServerPicker
         sources={sources}
@@ -186,13 +296,31 @@ function EmbedPlayer({
   source,
   title,
   onStuck,
+  start,
+  autoplay,
+  onProgress,
+  onEnded,
 }: {
   source: PlayableSource;
   title: string;
   onStuck: () => void;
+  start: number;
+  autoplay: boolean;
+  onProgress: (t: number, d: number) => void;
+  onEnded: () => void;
 }) {
   const meta = PROVIDER_META[source.provider];
   const [loaded, setLoaded] = useState(false);
+  const youtube = source.provider === "youtube";
+  // the URL is fixed for this player's life (its key changes when the start point changes)
+  const [src] = useState(() =>
+    youtube ? youtubeSrc(source.embedUrl, start, autoplay) : source.embedUrl,
+  );
+  const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+  useEffect(() => {
+    if (!youtube || !frame) return;
+    return watchYouTube(frame, { progress: onProgress, ended: onEnded });
+  }, [youtube, frame, onProgress, onEnded]);
   useEffect(() => {
     if (loaded) return;
     const t = setTimeout(onStuck, 20000);
@@ -202,12 +330,13 @@ function EmbedPlayer({
     <>
       {!loaded && <Spinner />}
       <LiveIframe
-        src={source.embedUrl}
+        src={src}
         title={title}
         allow={meta.allow}
         allowFullScreen
         referrerPolicy="strict-origin-when-cross-origin"
         onLoad={() => setLoaded(true)}
+        onElement={youtube ? setFrame : undefined}
         className="absolute inset-0 h-full w-full"
       />
     </>
@@ -219,12 +348,21 @@ function FilePlayer({
   source,
   title,
   onFail,
+  start,
+  autoplay,
+  onProgress,
+  onEnded,
 }: {
   source: PlayableSource;
   title: string;
   onFail: (why: string) => void;
+  start: number;
+  autoplay: boolean;
+  onProgress: (t: number, d: number) => void;
+  onEnded: () => void;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const lastSave = useRef(0);
 
   useEffect(() => {
     const video = ref.current;
@@ -274,6 +412,18 @@ function FilePlayer({
       controls
       playsInline
       preload="metadata"
+      autoPlay={autoplay}
+      onLoadedMetadata={(e) => {
+        if (start > 0) e.currentTarget.currentTime = start;
+      }}
+      onTimeUpdate={(e) => {
+        const v = e.currentTarget;
+        if (Math.abs(v.currentTime - lastSave.current) < 5) return;
+        lastSave.current = v.currentTime;
+        onProgress(v.currentTime, v.duration);
+      }}
+      onPause={(e) => onProgress(e.currentTarget.currentTime, e.currentTarget.duration)}
+      onEnded={onEnded}
       onError={() => onFail("This video file couldn't be played.")}
       className="absolute inset-0 h-full w-full bg-black"
     />
@@ -388,6 +538,120 @@ function ServerPicker({
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+const COUNTDOWN = 8;
+
+/** Shown over the player when an episode ends: the next one starts after a short countdown. */
+function EndScreen({
+  ctx,
+  onReplay,
+}: {
+  ctx: EpisodeContext;
+  onReplay: () => void;
+}) {
+  const router = useRouter();
+  const [auto, setAuto] = useState(autoplayNext);
+  const [left, setLeft] = useState(COUNTDOWN);
+  const [cancelled, setCancelled] = useState(false);
+  const next = ctx.next;
+  const counting = !!next && auto && !cancelled;
+  useEffect(() => {
+    if (!counting) return;
+    const id = setInterval(() => setLeft((n) => n - 1), 1000);
+    return () => clearInterval(id);
+  }, [counting]);
+  useEffect(() => {
+    if (counting && left <= 0 && next) router.push(`${next.href}?autoplay=1`);
+  }, [counting, left, next, router]);
+
+  return (
+    <div className="absolute inset-0 z-10 grid place-items-center bg-ink/90 p-6 text-center backdrop-blur-sm">
+      <div className="max-w-md">
+        {next ? (
+          <>
+            <p className="text-xs uppercase tracking-widest text-gold/80">
+              Up next
+            </p>
+            <p className="mt-1 font-display text-3xl font-bold text-white">
+              Episode {next.episode}
+            </p>
+            {counting && (
+              <p className="mt-1 text-sm text-mist/70">
+                Starting in{" "}
+                <span className="tabular-nums text-white">{Math.max(0, left)}</span>
+                …
+              </p>
+            )}
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <Link
+                href={`${next.href}?autoplay=1`}
+                className="cut-corner-sm bg-jade px-5 py-2.5 text-sm font-bold text-ink hover:bg-white"
+              >
+                ▶ Play now
+              </Link>
+              {counting ? (
+                <button
+                  onClick={() => setCancelled(true)}
+                  className="cut-corner-sm border border-white/15 px-4 py-2.5 text-sm text-white/85 hover:bg-white/10"
+                >
+                  Cancel
+                </button>
+              ) : (
+                <button
+                  onClick={onReplay}
+                  className="cut-corner-sm border border-white/15 px-4 py-2.5 text-sm text-white/85 hover:bg-white/10"
+                >
+                  ↺ Watch again
+                </button>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="font-brush text-4xl text-gold/80">完</p>
+            {ctx.coming ? (
+              <div className="mt-2">
+                <ComingNote coming={ctx.coming} compact />
+              </div>
+            ) : (
+              <p className="mt-2 text-sm text-white/85">
+                That&apos;s the newest episode on Yunhai.
+              </p>
+            )}
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <Link
+                href={ctx.showHref}
+                className="cut-corner-sm bg-jade px-5 py-2.5 text-sm font-bold text-ink hover:bg-white"
+              >
+                Show page
+              </Link>
+              <button
+                onClick={onReplay}
+                className="cut-corner-sm border border-white/15 px-4 py-2.5 text-sm text-white/85 hover:bg-white/10"
+              >
+                ↺ Watch again
+              </button>
+            </div>
+          </>
+        )}
+        {next && (
+          <label className="mt-4 flex items-center justify-center gap-2 text-xs text-mist/60">
+            <input
+              type="checkbox"
+              checked={auto}
+              onChange={(e) => {
+                setAuto(e.target.checked);
+                setAutoplayNext(e.target.checked);
+              }}
+              className="accent-jade"
+            />
+            Play the next episode automatically
+          </label>
+        )}
+      </div>
     </div>
   );
 }

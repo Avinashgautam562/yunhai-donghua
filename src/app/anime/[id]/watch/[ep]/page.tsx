@@ -8,6 +8,8 @@ import { SectionTitle } from "@/components/ui";
 import { RecordView } from "@/components/RecordView";
 import { accountsEnabled } from "@/lib/supabase/server";
 import { EpisodePlayer } from "@/components/EpisodePlayer";
+import { WatchLayout } from "@/components/WatchLayout";
+import { ComingNote } from "@/components/ComingNote";
 
 export default function WatchPage(props: PageProps<"/anime/[id]/watch/[ep]">) {
   return (
@@ -31,12 +33,11 @@ async function Player({
   const { id, ep } = await params;
   const view = await getWatchView(Number(id), Number(ep));
   if (!view) notFound();
-  const { media: m, episode, sources, prev, next, episodes } = view;
+  const { media: m, episode, sources, prev, next, episodes, coming } = view;
   const base = `/anime/${m.id}`;
 
-  return (
-    <div className="grid gap-8 lg:grid-cols-[1fr_320px]">
-      <div className="min-w-0">
+  const main = (
+      <>
         <RecordView
           accounts={accountsEnabled}
           mediaId={m.id}
@@ -58,6 +59,15 @@ async function Player({
         <EpisodePlayer
           sources={sources}
           title={`${titleOf(m)} episode ${episode}`}
+          ctx={{
+            mediaId: m.id,
+            episode,
+            next: next
+              ? { episode: next.episode, href: `${base}/watch/${next.episode}` }
+              : null,
+            showHref: base,
+            coming,
+          }}
         />
 
         <div className="mt-5 flex flex-wrap items-start justify-between gap-4">
@@ -90,9 +100,12 @@ async function Player({
             ) : null}
           </div>
         </div>
-      </div>
+        {!next && coming && <ComingNote coming={coming} />}
+      </>
+  );
 
-      <aside>
+  const aside = (
+      <>
         <SectionTitle glyph="集" title="Episodes" />
         <div className="glass grid max-h-[560px] grid-cols-4 gap-2 overflow-y-auto rounded-2xl p-3">
           {[...episodes].reverse().map((v) => (
@@ -133,7 +146,8 @@ async function Player({
             </p>
           </div>
         </Link>
-      </aside>
-    </div>
+      </>
   );
+
+  return <WatchLayout main={main} aside={aside} />;
 }

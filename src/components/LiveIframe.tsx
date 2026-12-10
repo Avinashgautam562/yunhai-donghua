@@ -11,6 +11,8 @@ type Props = {
   referrerPolicy?: ReferrerPolicy;
   loading?: "lazy" | "eager";
   onLoad?: () => void;
+  /** The iframe once it's on the page, and null when it's removed (e.g. to attach a player API). */
+  onElement?: (f: HTMLIFrameElement | null) => void;
 };
 
 /**
@@ -28,11 +30,14 @@ export function LiveIframe({
   referrerPolicy,
   loading,
   onLoad,
+  onElement,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const loaded = useRef(onLoad);
+  const element = useRef(onElement);
   useLayoutEffect(() => {
     loaded.current = onLoad;
+    element.current = onElement;
   });
   useLayoutEffect(() => {
     const parent = box.current;
@@ -47,7 +52,11 @@ export function LiveIframe({
     f.addEventListener("load", () => loaded.current?.());
     f.src = src;
     parent.appendChild(f);
-    return () => f.remove();
+    element.current?.(f);
+    return () => {
+      element.current?.(null);
+      f.remove();
+    };
   }, [src, title, allow, allowFullScreen, referrerPolicy, loading]);
   return <div ref={box} className={className} />;
 }

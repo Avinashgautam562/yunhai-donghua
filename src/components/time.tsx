@@ -58,3 +58,18 @@ export function LocalTime({ at, withDay }: { at: number; withDay?: boolean }) {
     </span>
   );
 }
+
+/** A date in the viewer's own time zone ("Sat 13 Dec"). at: milliseconds. */
+export function LocalDate({ at }: { at: number }) {
+  const now = useNow(600_000);
+  if (now === null) return <span>&nbsp;</span>;
+  return (
+    <span>
+      {new Date(at).toLocaleDateString(undefined, {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+      })}
+    </span>
+  );
+}
