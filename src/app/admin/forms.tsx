@@ -677,15 +677,22 @@ export function GroupApproveForms({
             )}
           </span>
         )}
-        <label className="flex items-center gap-1.5 text-xs text-mist/60">
-          <input
-            type="checkbox"
-            name="remember"
-            defaultChecked
-            className="accent-jade"
-          />
-          Always use this show{learnsShift ? " and shift" : ""} for 《{name}》
-        </label>
+        {learnsShift || n === 0 ? (
+          <label className="flex items-center gap-1.5 text-xs text-mist/60">
+            <input
+              type="checkbox"
+              name="remember"
+              defaultChecked
+              className="accent-jade"
+            />
+            Always use this show{learnsShift ? " and shift" : ""} for 《{name}》
+          </label>
+        ) : (
+          <span className="text-xs text-mist/45">
+            (this channel can&apos;t remember a shift, so later uploads stay in
+            review)
+          </span>
+        )}
         <button
           disabled={busy || !ok}
           className="rounded-lg border border-jade/60 px-3 py-1.5 text-xs font-bold text-jade hover:bg-jade hover:text-ink disabled:opacity-60"

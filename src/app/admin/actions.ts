@@ -26,6 +26,7 @@ import {
 } from "@/lib/importer/state";
 import { recheckSources } from "@/lib/importer/recheck";
 import { videoDetails, type VideoInfo } from "@/lib/importer/youtube-api";
+import { getMediaBatch } from "@/lib/anilist";
 import type { ImportItem } from "@/lib/importer/state";
 import { normName } from "@/lib/importer/parse";
 import { PROVIDER_META } from "@/lib/providers/meta";
@@ -424,12 +425,14 @@ export async function approveImport(
       });
     }
   }
+  const picked = media === item.mediaId ? undefined : await titleFor(media);
   await updateImports((s) => {
     s.items[videoId] = {
       ...item,
       status: "added",
       mediaId: media,
       episode,
+      showTitle: media === item.mediaId ? item.showTitle : picked,
       reason: undefined,
       updatedAt: new Date().toISOString(),
     };
@@ -556,6 +559,16 @@ const isSafeGuess = (i: ImportItem) =>
   (i.reason?.startsWith("Review-only channel") ||
     i.reason?.startsWith("Numbered straight through"));
 
+/** The show's display title, for the import record when the admin picked a different show than the guess. */
+async function titleFor(media: number): Promise<string | undefined> {
+  try {
+    const m = (await getMediaBatch([media]))[0];
+    return m?.title.english ?? m?.title.romaji ?? m?.title.native ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The channel's own episode number, read from the title again (item.episode may already be worked out). */
 function channelEpisode(i: ImportItem): number | null {
   const ch = IMPORT_CHANNELS.find((c) => c.id === i.channelId);
@@ -592,7 +605,11 @@ export async function approveGroup(
     if (Number.isNaN(shift))
       return { error: "The shift must be a whole number." };
   }
-  const remember = mode === "show" && form.get("remember") === "on";
+  // Youku/Bilibili never apply a learned shift, so remembering the show with a shift would misnumber later uploads
+  const remember =
+    mode === "show" &&
+    form.get("remember") === "on" &&
+    (ch.parser !== "default" || shift === 0);
 
   const group = groupItems((await readImports()).items, channel, name);
   const plan: { it: ImportItem; media: number; episode: number }[] = [];
@@ -638,6 +655,7 @@ export async function approveGroup(
   }));
 
   const now = new Date().toISOString();
+  const picked = mode === "show" ? await titleFor(media) : undefined;
   let added = 0;
   let dup = 0;
   const failed: string[] = [];
@@ -663,6 +681,7 @@ export async function approveGroup(
         status: "added",
         mediaId: b.media,
         episode: b.episode,
+        showTitle: b.media === b.it.mediaId ? b.it.showTitle : picked,
         reason: saved === "duplicate" ? "Was already a server" : undefined,
         updatedAt: now,
       };
