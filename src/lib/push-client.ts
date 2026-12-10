@@ -4,6 +4,8 @@
 
 const PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? "";
 const LOCAL_KEY = "yunhai:follows:v1";
+/** Fired on window whenever this browser's follow list changes (the header bell listens). */
+export const FOLLOWS_EVENT = "yunhai:follows";
 
 export type PushSupport =
   | "ok"
@@ -36,7 +38,10 @@ export function localFollows(): number[] {
 }
 function saveLocal(ids: number[]) {
   try {
-    localStorage.setItem(LOCAL_KEY, JSON.stringify(ids));
+    const before = localStorage.getItem(LOCAL_KEY);
+    const next = JSON.stringify(ids);
+    localStorage.setItem(LOCAL_KEY, next);
+    if (before !== next) window.dispatchEvent(new Event(FOLLOWS_EVENT));
   } catch {}
 }
 

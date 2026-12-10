@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { GENRES, searchMedia } from "@/lib/anilist";
+import { GENRES } from "@/lib/anilist";
+import { searchDonghua } from "@/lib/search";
 import { statusOf } from "@/lib/format";
 import { PosterCard, SectionTitle } from "@/components/ui";
 import { SearchBox } from "@/components/SearchBox";
@@ -26,7 +27,7 @@ async function Results({
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 80) : "";
   const genre =
     typeof sp.genre === "string" && GENRES.includes(sp.genre) ? sp.genre : "";
-  const results = await searchMedia(q, genre);
+  const { results, failed } = await searchDonghua(q, genre);
 
   return (
     <>
@@ -65,10 +66,25 @@ async function Results({
           ))}
         </div>
       </div>
-      {results.length === 0 ? (
-        <p className="glass rounded-2xl p-10 text-center text-mist/60">
-          Nothing found. Try another name.
+      {failed && (
+        <p className="glass mb-6 rounded-2xl p-4 text-center text-sm text-mist/70">
+          {results.length
+            ? "The full donghua search isn't answering right now, so these are only shows on Yunhai."
+            : "Search can't reach the donghua database right now."}{" "}
+          <Link
+            href={`/search?${new URLSearchParams({ ...(q && { q }), ...(genre && { genre }) })}`}
+            className="text-jade hover:underline"
+          >
+            Try again
+          </Link>
         </p>
+      )}
+      {results.length === 0 ? (
+        !failed && (
+          <p className="glass rounded-2xl p-10 text-center text-mist/60">
+            Nothing found{q && <> for “{q}”</>}. Try the English or Chinese name, or pinyin like “xian ni”.
+          </p>
+        )
       ) : (
         <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-4 lg:grid-cols-6">
           {results.map((m) => (

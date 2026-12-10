@@ -78,15 +78,26 @@ export async function gql<T>(
   variables: Record<string, unknown> = {},
 ): Promise<T> {
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({ query, variables }),
-    });
-    if (res.status === 429) {
+    let res: Response;
+    try {
+      res = await fetch(ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          // AniList refuses requests without one (403)
+          "User-Agent": "Yunhai/1.0 (+https://yunhai-donghua.vercel.app)",
+        },
+        body: JSON.stringify({ query, variables }),
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch (e) {
+      // network error or timeout: try again, then give up
+      if (attempt === 2) throw e;
+      await new Promise((r) => setTimeout(r, 500));
+      continue;
+    }
+    if (res.status === 429 || res.status >= 500) {
       const wait = Number(res.headers.get("Retry-After") ?? "2");
       await new Promise((r) => setTimeout(r, Math.min(wait, 10) * 1000));
       continue;
@@ -99,7 +110,7 @@ export async function gql<T>(
     }
     return json.data as T;
   }
-  throw new Error("AniList rate limit: gave up after retries");
+  throw new Error("AniList is busy or down: gave up after retries");
 }
 
 /** Everything the homepage needs, refreshed hourly. */

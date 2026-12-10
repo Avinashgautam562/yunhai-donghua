@@ -3,6 +3,7 @@ import { SearchBox } from "./SearchBox";
 import { MobileMenu } from "./MobileMenu";
 import { Suspense } from "react";
 import { AccountButton, AccountButtonFallback } from "./account";
+import { HeaderBell } from "./HeaderBell";
 
 const NAV = [
   { href: "/", label: "Home", glyph: "家" },
@@ -34,7 +35,7 @@ export function Logo() {
 export function Header() {
   return (
     <header className="sticky top-0 z-40 px-3 pt-3 sm:px-6">
-      <div className="glass-strong mx-auto flex max-w-[1320px] items-center gap-3 rounded-2xl px-3 py-2.5 sm:gap-6 sm:px-4">
+      <div className="glass-strong relative mx-auto flex max-w-[1320px] items-center gap-3 rounded-2xl px-3 py-2.5 sm:gap-6 sm:px-4">
         <Logo />
         <nav className="hidden items-center gap-1 lg:flex">
           {NAV.map((n) => (
@@ -51,6 +52,7 @@ export function Header() {
           <SearchBox />
         </div>
         <div className="ml-auto flex items-center gap-2 sm:ml-0">
+          <HeaderBell />
           <Suspense fallback={<AccountButtonFallback />}>
             <AccountButton />
           </Suspense>

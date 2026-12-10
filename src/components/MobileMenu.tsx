@@ -54,16 +54,21 @@ export function MobileMenu({
         }
       }
     };
-    // close after a search is submitted
+    // close after a search is submitted or a search suggestion is picked
     const onSubmit = () => setOpen(false);
+    const onClick = (e: MouseEvent) => {
+      if ((e.target as Element | null)?.closest?.("a, [data-close-menu]")) setOpen(false);
+    };
     const panel = panelRef.current;
     const button = buttonRef.current;
     document.addEventListener("keydown", onKey);
     panel?.addEventListener("submit", onSubmit);
+    panel?.addEventListener("click", onClick);
     return () => {
       document.body.style.overflow = prevOverflow;
       document.removeEventListener("keydown", onKey);
       panel?.removeEventListener("submit", onSubmit);
+      panel?.removeEventListener("click", onClick);
       button?.focus();
     };
   }, [open]);

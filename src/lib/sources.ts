@@ -171,6 +171,37 @@ export async function getEpisodeSources(
   }));
 }
 
+/** The newest episode on Yunhai of each show, and when it arrived. For the header bell. */
+export async function getLatestEpisodes(
+  mediaIds: number[],
+): Promise<Record<number, { episode: number; addedAt: string }>> {
+  "use cache";
+  cacheTag(SOURCES_TAG);
+  cacheLife("hours");
+  if (!sourcesEnabled || !mediaIds.length) return {};
+  const index = await getSourceIndex();
+  const pairs = mediaIds
+    .map((id) => [id, index[id]?.at(-1)?.episode] as const)
+    .filter((p): p is readonly [number, number] => p[1] !== undefined);
+  if (!pairs.length) return {};
+  const { data, error } = await publicDb()
+    .from("episode_sources")
+    .select("media_id,episode,created_at")
+    .or(pairs.map(([id, ep]) => `and(media_id.eq.${id},episode.eq.${ep})`).join(","));
+  if (error) {
+    console.error("[sources] latest:", error.message);
+    return {};
+  }
+  const out: Record<number, { episode: number; addedAt: string }> = {};
+  for (const r of data ?? []) {
+    const cur = out[r.media_id];
+    // the first upload of that episode is when it arrived
+    if (!cur || r.created_at < cur.addedAt)
+      out[r.media_id] = { episode: r.episode, addedAt: r.created_at };
+  }
+  return out;
+}
+
 /** Admin: every source of a show, including switched-off ones. Not cached. */
 export async function getAdminSources(mediaId: number) {
   if (!sourcesAdminEnabled) return [];
