@@ -6,6 +6,7 @@
 const PROGRESS_KEY = "yunhai:progress:v1";
 const AUTOPLAY_KEY = "yunhai:autoplay-next:v1";
 const THEATRE_KEY = "yunhai:theatre:v1";
+const FINISHED_KEY = "yunhai:finished:v1";
 const MAX_SAVED = 300; // keep the newest positions only
 
 type Saved = { t: number; d: number; at: number };
@@ -58,6 +59,45 @@ export function clearProgress(mediaId: number, episode: number) {
     delete all[key(mediaId, episode)];
     localStorage.setItem(PROGRESS_KEY, JSON.stringify(all));
   } catch {}
+}
+
+/** Where this browser is in an episode: seconds watched and the episode's length (null: no saved position). */
+export function progressOf(
+  mediaId: number,
+  episode: number,
+): { t: number; d: number } | null {
+  const p = readAll()[key(mediaId, episode)];
+  return p && p.t >= 30 ? { t: p.t, d: p.d } : null;
+}
+
+type Finished = { episode: number; next: number | null; at: number };
+
+function readFinished(): Record<string, Finished> {
+  try {
+    return JSON.parse(localStorage.getItem(FINISHED_KEY) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** The last episode of a show watched to the end here, and the next one on Yunhai at that moment. */
+export function markFinished(
+  mediaId: number,
+  episode: number,
+  next: number | null,
+) {
+  try {
+    const all = readFinished();
+    all[mediaId] = { episode, next, at: Date.now() };
+    const kept = Object.entries(all)
+      .sort((a, b) => b[1].at - a[1].at)
+      .slice(0, MAX_SAVED);
+    localStorage.setItem(FINISHED_KEY, JSON.stringify(Object.fromEntries(kept)));
+  } catch {}
+}
+
+export function finishedOf(mediaId: number): Finished | null {
+  return readFinished()[mediaId] ?? null;
 }
 
 function readFlag(k: string, fallback: boolean) {

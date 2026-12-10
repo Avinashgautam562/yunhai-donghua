@@ -10,6 +10,7 @@ import {
   autoplayNext,
   clearProgress,
   clock,
+  markFinished,
   resumeAt,
   saveProgress,
   setAutoplayNext,
@@ -114,10 +115,12 @@ function Player({
     (t: number, d: number) => saveProgress(mediaId, episode, t, d),
     [mediaId, episode],
   );
+  const nextEpisode = ctx.next?.episode ?? null;
   const finished = useCallback(() => {
     clearProgress(mediaId, episode);
+    markFinished(mediaId, episode, nextEpisode);
     setEnded(true);
-  }, [mediaId, episode]);
+  }, [mediaId, episode, nextEpisode]);
   const [failed, setFailed] = useState<string | null>(null);
   // stable callbacks, so the players' effects (timers, the HLS stream) don't restart on re-render
   const onStuck = useCallback(
