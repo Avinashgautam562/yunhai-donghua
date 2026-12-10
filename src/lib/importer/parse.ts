@@ -193,12 +193,19 @@ function parseIqiyi(title: string): ParsedTitle {
   const at = segs.findIndex((s) => episodeNumber(s) != null);
   if (at < 0) return { kind: "skip", reason: "No episode number in the title" };
   const episode = episodeNumber(segs[at])!;
-  // the show name is the segment before the episode one (or the text before "EP" in the same segment)
+  // the show name is the segment before the episode one (or the text before "EP" in the same segment),
+  // except in "headline | EP12：subtitle | 都市古仙医 | 爱奇艺国漫", where a catchy headline comes first
   let name =
     segs
       .slice(0, at)
       .reverse()
       .find((s) => s && !IS_BRAND.test(s)) ?? "";
+  const after = segs
+    .slice(at + 1)
+    .find((s) => s && !IS_BRAND.test(s) && !/加入会员|会员专享|欢迎订阅|歡迎訂閱/.test(s));
+  const headline = (s: string) =>
+    /[！!？?，,。…“”"\s]|\p{Extended_Pictographic}/u.test(s) || s.length > 12;
+  if (after && HAN.test(after) && !headline(after) && (!name || headline(name))) name = after;
   if (!name)
     name = segs[at].replace(/\s*(EP\.?\s*\d+|第.+?[话話集]).*$/i, "").trim();
   name = name.replace(/[《》]/g, "").trim(); // some uploads write 《name》 | EP1
