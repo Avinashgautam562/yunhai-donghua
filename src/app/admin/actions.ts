@@ -626,6 +626,21 @@ export async function approveGroup(
     if (!m || !(ep >= 1)) unusable++;
     else plan.push({ it, media: m, episode: ep });
   }
+  // one upload per episode: the earliest wins; re-uploads and split parts (（上）/（下）, Part 2) stay in review
+  const PART = /[（(【\[]\s*(上|中|下|part\s*\d)\s*[)）】\]]/i;
+  plan.sort((a, b) =>
+    (a.it.publishedAt ?? "").localeCompare(b.it.publishedAt ?? ""),
+  );
+  const taken = new Set<string>();
+  let held = 0;
+  for (let k = 0; k < plan.length; k++) {
+    const { it, media: m, episode: e } = plan[k];
+    const key = `${m}:${e}`;
+    if (PART.test(it.title ?? "") || taken.has(key)) {
+      plan.splice(k--, 1);
+      held++;
+    } else taken.add(key);
+  }
   if (!plan.length)
     return {
       error:
@@ -695,6 +710,8 @@ export async function approveGroup(
     `${added} added`,
     dup && `${dup} were already servers`,
     left && `${left} more left: click again`,
+    held &&
+      `${held} re-upload${held === 1 ? "" : "s"} or split part${held === 1 ? "" : "s"} of the same episode stay in review`,
     unusable &&
       `${unusable} stay in review (${mode === "guess" ? "they have other questions" : "no usable episode number"})`,
   ]
