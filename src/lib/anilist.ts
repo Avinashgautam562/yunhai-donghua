@@ -33,6 +33,8 @@ export type Media = {
 export type AiringItem = { episode: number; airingAt: number; media: Media };
 
 export type MediaDetail = Media & {
+  /** AniList country of origin (CN, TW, JP…); not set on Yunhai's own pages. */
+  countryOfOrigin?: string | null;
   startDate: { year: number | null; month: number | null; day: number | null };
   duration: number | null;
   source: string | null;
@@ -226,6 +228,7 @@ export async function getMedia(id: number) {
       }
       Media(id: $id, type: ANIME) {
         ${MEDIA_FIELDS}
+        countryOfOrigin
         startDate { year month day }
         duration
         source

@@ -228,6 +228,15 @@ function planEpisodes(
   };
 }
 
+/** Yunhai lists Chinese animation; another country's entry gets a page only if it somehow has videos here. */
+function listed(
+  media: { id: number; countryOfOrigin?: string | null },
+  index: Record<number, unknown[]>,
+) {
+  const c = media.countryOfOrigin;
+  return !c || c === "CN" || c === "TW" || Boolean(index[media.id]?.length);
+}
+
 export async function getShowView(id: number) {
   "use cache";
   cacheTag(STORE_TAG, SOURCES_TAG);
@@ -238,7 +247,7 @@ export async function getShowView(id: number) {
     getStore(),
     getSourceIndex(),
   ]);
-  if (!media) return null;
+  if (!media || !listed(media, index)) return null;
   const now = Math.floor(Date.now() / 1000);
   const settings = store.shows[id] ?? {};
 
