@@ -121,8 +121,10 @@ export async function suggest(q: string): Promise<{ results: Suggestion[]; parti
   const found = await localMatches(q);
   let partial = found.failed;
   let list: Media[] = found.matches.slice(0, 7);
-  // two Chinese characters are already a full name (仙逆), two letters aren't
-  if (list.length < 4 && (q.length >= 3 || /\p{Script=Han}/u.test(q))) {
+  // AniList only fills a short list: a matched show counts once per season it stands for (Perfect World is 7),
+  // as when each season was its own result. Two Chinese characters are already a full name (仙逆), two letters aren't.
+  const short = list.length < 4 && found.shown.size < 4;
+  if (short && (q.length >= 3 || /\p{Script=Han}/u.test(q))) {
     let more = await searchMedia(q, "").catch(() => {
       partial = true;
       return [] as Media[];
