@@ -231,57 +231,35 @@ async function Detail({
                 title="Episodes"
                 sub={summary}
               />
-              <div className="space-y-4">
-                {videos.length > 0 && (
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    {videos.map((v) => (
-                      <Link
-                        key={v.episode}
-                        href={`/anime/${m.id}/watch/${v.episode}`}
-                        className="group glass overflow-hidden rounded-xl"
-                      >
-                        <div className="relative aspect-video">
-                          {(v.thumbnail ?? m.bannerImage ?? cover) && (
-                            <Image
-                              src={(v.thumbnail ?? m.bannerImage ?? cover)!}
-                              alt={`${titleOf(m)} episode ${v.episode}`}
-                              fill
-                              sizes="(min-width:768px) 260px, 45vw"
-                              // thumbnails come from several video hosts, so they're shown as-is
-                              unoptimized={Boolean(v.thumbnail)}
-                              className="object-cover transition duration-500 group-hover:scale-105"
-                            />
-                          )}
-                          <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent" />
-                          <span className="cut-corner-sm absolute bottom-2 left-2 bg-cinnabar px-2 py-0.5 text-[11px] font-bold text-white">
-                            Ep {v.episode}
-                          </span>
-                          <span className="absolute inset-0 grid place-items-center opacity-0 transition group-hover:opacity-100">
-                            <span className="grid h-11 w-11 place-items-center rounded-full bg-jade/90 text-ink">
-                              ▶
-                            </span>
-                          </span>
-                        </div>
-                        {v.servers > 1 && (
-                          <p className="truncate px-2.5 py-2 text-[11px] text-mist/55">
-                            {v.servers} servers
-                          </p>
-                        )}
-                      </Link>
-                    ))}
-                  </div>
-                )}
-                {videos.length === 0 && (
-                  <div className="glass rounded-2xl p-5 text-sm text-mist/60">
-                    {plan.aired > 0
-                      ? `None of the ${plan.aired} aired ${plan.aired === 1 ? "episode is" : "episodes are"} on Yunhai yet. Episodes appear here as soon as an official video is added.`
-                      : "This show hasn't aired yet. Episodes appear here once they air and an official video is added."}
-                  </div>
-                )}
-                {plan.list.length > 0 && (
-                  <EpisodeGrid mediaId={m.id} plan={plan} />
-                )}
-              </div>
+              {videos.length === 0 && (
+                <div className="glass mb-4 rounded-2xl p-5 text-sm text-mist/60">
+                  {plan.aired > 0
+                    ? `None of the ${plan.aired} aired ${plan.aired === 1 ? "episode is" : "episodes are"} on Yunhai yet. Episodes appear here as soon as an official video is added.`
+                    : "This show hasn't aired yet. Episodes appear here once they air and an official video is added."}
+                </div>
+              )}
+              {(videos.length > 0 || plan.list.length > 0) && (
+                <EpisodeGrid
+                  mediaId={m.id}
+                  title={titleOf(m)}
+                  fallbackImage={m.bannerImage ?? cover}
+                  list={plan.list.map((e) => ({
+                    episode: e.episode,
+                    status: e.status,
+                    airingAt: e.airingAt,
+                  }))}
+                  videos={videos.map((v) => ({
+                    episode: v.episode,
+                    thumbnail: v.thumbnail,
+                    servers: v.servers,
+                  }))}
+                  counts={{
+                    available: plan.available,
+                    airedOnly: plan.aired - plan.available,
+                    upcoming: plan.upcoming ?? 0,
+                  }}
+                />
+              )}
             </section>
 
             {m.trailer?.site === "youtube" && (
