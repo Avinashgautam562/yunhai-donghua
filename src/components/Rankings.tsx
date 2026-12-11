@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 import type { Media } from "@/lib/anilist";
+import { showHref, type PagePaths } from "@/lib/links";
 import { score, titleOf } from "@/lib/format";
 
 const RANK_COLORS = [
@@ -16,9 +17,11 @@ const RANK_COLORS = [
 export function Rankings({
   tabs,
   onYunhai,
+  paths,
 }: {
   tabs: { label: string; items: Media[] }[];
   onYunhai: number[];
+  paths?: PagePaths;
 }) {
   const [active, setActive] = useState(0);
   const items = tabs[active].items;
@@ -43,7 +46,7 @@ export function Rankings({
         {items.map((m, i) => (
           <li key={m.id}>
             <Link
-              href={`/anime/${m.id}`}
+              href={showHref(m.id, paths)}
               className="group flex items-center gap-3 rounded-xl p-1.5 transition hover:bg-white/[0.05]"
             >
               <span

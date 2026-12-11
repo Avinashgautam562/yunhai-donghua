@@ -11,6 +11,8 @@ import { LocalDate, TimeAgo } from "@/components/time";
 import { ContinueWatching } from "@/components/ContinueWatching";
 import { Suspense } from "react";
 import { pageMeta } from "@/lib/site";
+import { showHref, watchHref } from "@/lib/links";
+import { pagePaths } from "@/lib/model/paths";
 
 export const metadata = pageMeta({
   description:
@@ -20,10 +22,17 @@ export const metadata = pageMeta({
 
 export default async function Home() {
   const data = await getHomeView();
+  const paths = await pagePaths([
+    ...data.hero.map((m) => m.id),
+    ...data.newOnYunhai.map((a) => a.media.id),
+    ...data.coming.map((a) => a.media.id),
+    ...data.schedule.map((it) => it.media.id),
+    ...[...data.trending, ...data.topRated, ...data.allTime, ...data.fresh].map((m) => m.id),
+  ]);
 
   return (
     <main>
-      <Hero slides={data.hero} />
+      <Hero slides={data.hero} paths={paths} />
 
       <div className="mx-auto mt-12 grid max-w-[1320px] gap-10 px-3 sm:px-6 lg:grid-cols-[1fr_340px]">
         <div className="min-w-0 space-y-14">
@@ -53,7 +62,7 @@ export default async function Home() {
                     media={a.media}
                     priority={i < 4}
                     badge={`▶ Ep ${a.episode}`}
-                    href={`/anime/${a.media.id}/watch/${a.episode}`}
+                    href={watchHref(a.media.id, a.episode, paths)}
                     caption={
                       <>
                         <span className="font-semibold text-jade">Added</span>{" "}
@@ -79,6 +88,7 @@ export default async function Home() {
                   <PosterCard
                     key={a.media.id}
                     media={a.media}
+                    href={showHref(a.media.id, paths)}
                     badge={`Ep ${a.episode}`}
                     badgeMuted
                     caption={
@@ -115,7 +125,7 @@ export default async function Home() {
               title="Weekly Schedule"
               sub="Upcoming and aired this week"
             />
-            <WeeklySchedule items={data.schedule} />
+            <WeeklySchedule items={data.schedule} paths={paths} />
           </section>
 
           <section>
@@ -132,6 +142,7 @@ export default async function Home() {
                 >
                   <PosterCard
                     media={m}
+                    href={showHref(m.id, paths)}
                     caption={
                       data.onYunhai.includes(m.id) ? (
                         <>
@@ -159,6 +170,7 @@ export default async function Home() {
             />
             <Rankings
               onYunhai={data.onYunhai}
+              paths={paths}
               tabs={[
                 { label: "Trending", items: data.trending },
                 { label: "Top rated", items: data.topRated },
@@ -173,7 +185,7 @@ export default async function Home() {
               {data.fresh.map((m) => (
                 <Link
                   key={m.id}
-                  href={`/anime/${m.id}`}
+                  href={showHref(m.id, paths)}
                   className="group flex gap-3 rounded-xl p-1.5 transition hover:bg-white/[0.05]"
                 >
                   <div className="cut-corner-sm relative h-[64px] w-[46px] shrink-0 overflow-hidden">

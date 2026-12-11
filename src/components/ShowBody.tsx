@@ -15,6 +15,8 @@ import { NotifyButton } from "@/components/NotifyButton";
 import { RecordView } from "@/components/RecordView";
 import { EpisodeGrid } from "@/components/EpisodeGrid";
 import { accountsEnabled } from "@/lib/supabase/server";
+import { showHref } from "@/lib/links";
+import { pagePaths } from "@/lib/model/paths";
 
 type ShowView = NonNullable<Awaited<ReturnType<typeof getShowView>>>;
 
@@ -364,13 +366,20 @@ export function ShowBody({
           <section className="mt-14">
             <SectionTitle glyph="荐" title="You may also like" />
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-6">
-              {recs.map((r) => (
-                <PosterCard key={r.id} media={r} caption={statusOf(r.status)} />
-              ))}
+              <RecCards recs={recs} />
             </div>
           </section>
         )}
       </div>
     </main>
   );
+}
+
+type Rec = NonNullable<ShowView["media"]["recommendations"]["nodes"][number]["mediaRecommendation"]>;
+
+async function RecCards({ recs }: { recs: Rec[] }) {
+  const paths = await pagePaths(recs.map((r) => r.id));
+  return recs.map((r) => (
+    <PosterCard key={r.id} media={r} href={showHref(r.id, paths)} caption={statusOf(r.status)} />
+  ));
 }

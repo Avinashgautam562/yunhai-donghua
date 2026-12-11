@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { Media } from "@/lib/anilist";
+import { showHref, watchHref, type PagePaths } from "@/lib/links";
 
 type AiringItem = {
   episode: number;
@@ -25,7 +26,7 @@ function startOfWeek(now: number) {
   return d.getTime();
 }
 
-export function WeeklySchedule({ items }: { items: AiringItem[] }) {
+export function WeeklySchedule({ items, paths }: { items: AiringItem[]; paths?: PagePaths }) {
   const now = useNow(60_000);
   const [picked, setPicked] = useState<number | null>(null);
 
@@ -93,8 +94,8 @@ export function WeeklySchedule({ items }: { items: AiringItem[] }) {
                   <Link
                     href={
                       it.playable
-                        ? `/anime/${it.media.id}/watch/${it.episode}`
-                        : `/anime/${it.media.id}`
+                        ? watchHref(it.media.id, it.episode, paths)
+                        : showHref(it.media.id, paths)
                     }
                     className="group flex items-center gap-3 rounded-xl border border-white/[0.06] bg-black/20 p-2 pr-3 transition hover:border-jade/40 hover:bg-white/[0.05]"
                   >

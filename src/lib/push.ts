@@ -3,6 +3,8 @@ import webpush from "web-push";
 import { getMediaBatch } from "./anilist";
 import { mapLimit } from "./admin-data";
 import { adminDb, sourcesAdminEnabled } from "./sources";
+import { watchHref } from "./links";
+import { pagePaths } from "./model/paths";
 
 /**
  * "Notify me" browser notifications (Web Push). A browser subscription follows shows; when the importer
@@ -197,7 +199,7 @@ export async function notifyNewEpisodes(added: NewEpisode[]): Promise<number> {
     const payload = JSON.stringify({
       title: `Episode ${episode} is out`,
       body: `${title} · free on Yunhai now`,
-      url: `/anime/${mediaId}/watch/${episode}`,
+      url: watchHref(mediaId, episode, await pagePaths([mediaId])),
       icon: m?.coverImage?.large ?? null,
       tag: `yunhai-${mediaId}`,
     });

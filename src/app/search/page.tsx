@@ -13,6 +13,8 @@ import {
 import { searchDonghua } from "@/lib/search";
 import { statusOf } from "@/lib/format";
 import { PosterCard, SectionTitle } from "@/components/ui";
+import { showHref } from "@/lib/links";
+import { pagePaths } from "@/lib/model/paths";
 import { SearchBox } from "@/components/SearchBox";
 import { pageMeta } from "@/lib/site";
 
@@ -60,6 +62,7 @@ async function Results({
   const page = Math.min(Math.max(1, Math.floor(Number(one(sp.page)) || 1)), 200);
   const query = { q, genre, sort, status, playable, page };
   const { results, total, hasNextPage, failed } = await searchDonghua(query);
+  const paths = await pagePaths(results.map((m) => m.id));
 
   /** This page's address with some filters changed; any change but the page number starts again at page 1. */
   const href = (change: Partial<Record<"q" | "genre" | "sort" | "status" | "playable" | "page", string>>) => {
@@ -173,7 +176,7 @@ async function Results({
       ) : (
         <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-4 lg:grid-cols-6">
           {results.map((m) => (
-            <PosterCard key={m.id} media={m} caption={statusOf(m.status)} />
+            <PosterCard key={m.id} media={m} href={showHref(m.id, paths)} caption={statusOf(m.status)} />
           ))}
         </div>
       )}

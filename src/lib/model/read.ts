@@ -36,15 +36,19 @@ export type ModelShow = {
 };
 
 /** URL keys, unique within a show: seasons by number (a second part gets "-2"), the rest by kind and count. */
-function withKeys(seasons: Omit<ModelSeason, "key">[]): ModelSeason[] {
+export function seasonKeys(seasons: Pick<ModelSeason, "kind" | "number">[]): string[] {
   const used = new Map<string, number>();
   return seasons.map((s) => {
     const base = s.kind === "season" && s.number ? String(s.number) : s.kind;
     const n = (used.get(base) ?? 0) + 1;
     used.set(base, n);
-    const key = s.kind === "season" && s.number ? (n === 1 ? base : `${base}-${n}`) : `${base}-${n}`;
-    return { ...s, key };
+    return s.kind === "season" && s.number ? (n === 1 ? base : `${base}-${n}`) : `${base}-${n}`;
   });
+}
+
+function withKeys(seasons: Omit<ModelSeason, "key">[]): ModelSeason[] {
+  const keys = seasonKeys(seasons);
+  return seasons.map((s, i) => ({ ...s, key: keys[i] }));
 }
 
 export async function getModelShow(slug: string): Promise<ModelShow | null> {

@@ -4,13 +4,16 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Media } from "@/lib/anilist";
+import { showHref, watchHref, type PagePaths } from "@/lib/links";
 import { formatOf, plainText, score, statusOf, titleOf } from "@/lib/format";
 import { Countdown } from "./time";
 
 export function Hero({
   slides,
+  paths,
 }: {
   slides: (Media & { watchEpisode?: number | null })[];
+  paths?: PagePaths;
 }) {
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -105,14 +108,14 @@ export function Hero({
             <div className="mt-5 flex flex-wrap items-center gap-3">
               {m.watchEpisode ? (
                 <Link
-                  href={`/anime/${m.id}/watch/${m.watchEpisode}`}
+                  href={watchHref(m.id, m.watchEpisode, paths)}
                   className="cut-corner-sm bg-jade px-5 py-2.5 text-sm font-bold text-ink transition hover:bg-white"
                 >
                   ▶ Watch Ep {m.watchEpisode}
                 </Link>
               ) : null}
               <Link
-                href={`/anime/${m.id}`}
+                href={showHref(m.id, paths)}
                 className={
                   m.watchEpisode
                     ? "cut-corner-sm border border-white/20 bg-white/5 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-white/10"

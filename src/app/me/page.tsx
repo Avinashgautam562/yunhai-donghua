@@ -7,6 +7,8 @@ import {
   getViewer,
 } from "@/lib/supabase/server";
 import { SectionTitle } from "@/components/ui";
+import { showHref } from "@/lib/links";
+import { pagePaths } from "@/lib/model/paths";
 import { HistoryCard, type HistoryRow } from "@/components/HistoryCard";
 import { GuestMe } from "@/components/guest";
 import { Avatar } from "@/components/Avatar";
@@ -63,6 +65,7 @@ async function Me() {
   ]);
   const bookmarks = (bm.data ?? []) as BookmarkRow[];
   const history = (hist.data ?? []) as HistoryRow[];
+  const paths = await pagePaths(bookmarks.map((b) => b.media_id));
 
   return (
     <div className="space-y-14">
@@ -116,7 +119,7 @@ async function Me() {
           <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-4 lg:grid-cols-6">
             {bookmarks.map((b) => (
               <div key={b.media_id} className="group relative">
-                <Link href={`/anime/${b.media_id}`} className="block">
+                <Link href={showHref(b.media_id, paths)} className="block">
                   <div className="cut-corner relative aspect-[2/3] overflow-hidden bg-ink-2 transition group-hover:-translate-y-1">
                     {b.cover && (
                       <Image
