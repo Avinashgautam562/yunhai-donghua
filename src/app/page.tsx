@@ -7,7 +7,7 @@ import { Hero } from "@/components/Hero";
 import { WeeklySchedule } from "@/components/WeeklySchedule";
 import { Rankings } from "@/components/Rankings";
 import { PosterCard, SectionTitle } from "@/components/ui";
-import { TimeAgo } from "@/components/time";
+import { LocalDate, TimeAgo } from "@/components/time";
 import { ContinueWatching } from "@/components/ContinueWatching";
 import { Suspense } from "react";
 import { pageMeta } from "@/lib/site";
@@ -30,57 +30,83 @@ export default async function Home() {
           <Suspense fallback={null}>
             <ContinueWatching />
           </Suspense>
-          <section>
-            <SectionTitle
-              id="latest"
-              glyph="新"
-              title="Latest Release"
-              sub="Newest episodes that aired · ▶ plays on Yunhai"
-              action={
-                <Link
-                  href="/search"
-                  className="shrink-0 text-xs font-semibold uppercase tracking-wider text-jade hover:text-white"
-                >
-                  Browse all →
-                </Link>
-              }
-            />
-            <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4">
-              {data.latest.map((a, i) => (
-                <PosterCard
-                  key={a.media.id}
-                  media={a.media}
-                  priority={i < 4}
-                  badge={a.playable ? `▶ Ep ${a.episode}` : `Ep ${a.episode}`}
-                  badgeMuted={!a.playable}
-                  href={
-                    a.playable
-                      ? `/anime/${a.media.id}/watch/${a.episode}`
-                      : undefined
-                  }
-                  caption={
-                    a.playable ? (
+          {data.newOnYunhai.length > 0 && (
+            <section>
+              <SectionTitle
+                id="new"
+                glyph="新"
+                title="New on Yunhai"
+                sub="Episodes just added from official channels"
+                action={
+                  <Link
+                    href="/search?playable=1"
+                    className="shrink-0 text-xs font-semibold uppercase tracking-wider text-jade hover:text-white"
+                  >
+                    All on Yunhai →
+                  </Link>
+                }
+              />
+              <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4">
+                {data.newOnYunhai.map((a, i) => (
+                  <PosterCard
+                    key={a.media.id}
+                    media={a.media}
+                    priority={i < 4}
+                    badge={`▶ Ep ${a.episode}`}
+                    href={`/anime/${a.media.id}/watch/${a.episode}`}
+                    caption={
                       <>
-                        <span className="font-semibold text-jade">
-                          On Yunhai
-                        </span>{" "}
-                        · <TimeAgo at={a.airingAt} />
+                        <span className="font-semibold text-jade">Added</span>{" "}
+                        <TimeAgo at={a.addedAt} />
                       </>
-                    ) : (
+                    }
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {data.coming.length > 0 && (
+            <section>
+              <SectionTitle
+                id="coming"
+                glyph="候"
+                title="Aired in China · Coming to Yunhai"
+                sub="Newest episodes that aired but aren't on Yunhai yet"
+              />
+              <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4">
+                {data.coming.map((a) => (
+                  <PosterCard
+                    key={a.media.id}
+                    media={a.media}
+                    badge={`Ep ${a.episode}`}
+                    badgeMuted
+                    caption={
                       <>
                         <span>
                           Aired <TimeAgo at={a.airingAt} />
                         </span>
-                        <span className="block font-semibold text-mist/40">
-                          Not on Yunhai yet
+                        <span className="block font-semibold text-mist/50">
+                          {a.expectedAt ? (
+                            <>
+                              Expected on Yunhai{" "}
+                              <span className="text-gold/90">
+                                <LocalDate at={a.expectedAt} />
+                              </span>
+                            </>
+                          ) : a.onYunhai ? (
+                            "Date not known yet"
+                          ) : (
+                            "No official free upload yet"
+                          )}
                         </span>
                       </>
-                    )
-                  }
-                />
-              ))}
-            </div>
-          </section>
+                    }
+                  />
+                ))}
+              </div>
+            </section>
+          )}
 
           <section>
             <SectionTitle

@@ -202,6 +202,30 @@ export async function getLatestEpisodes(
   return out;
 }
 
+/** When each episode first became playable here: the earliest server row of that episode. */
+export async function getArrivals(
+  pairs: [mediaId: number, episode: number][],
+): Promise<Record<string, string>> {
+  "use cache";
+  cacheTag(SOURCES_TAG);
+  cacheLife("hours");
+  if (!sourcesEnabled || !pairs.length) return {};
+  const { data, error } = await publicDb()
+    .from("episode_sources")
+    .select("media_id,episode,created_at")
+    .or(pairs.map(([id, ep]) => `and(media_id.eq.${id},episode.eq.${ep})`).join(","));
+  if (error) {
+    console.error("[sources] arrivals:", error.message);
+    return {};
+  }
+  const out: Record<string, string> = {};
+  for (const r of data ?? []) {
+    const k = `${r.media_id}:${r.episode}`;
+    if (!out[k] || r.created_at < out[k]) out[k] = r.created_at;
+  }
+  return out;
+}
+
 /** Admin: every source of a show, including switched-off ones. Not cached. */
 export async function getAdminSources(mediaId: number) {
   if (!sourcesAdminEnabled) return [];

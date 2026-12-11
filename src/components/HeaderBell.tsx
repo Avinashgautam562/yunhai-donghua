@@ -140,7 +140,7 @@ export function HeaderBell() {
                 episodes will show up here.
               </p>
               <Link
-                href="/#latest"
+                href="/#new"
                 onClick={close}
                 className="mt-4 inline-block text-sm font-semibold text-jade hover:underline"
               >

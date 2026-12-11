@@ -7,7 +7,7 @@ import { HeaderBell } from "./HeaderBell";
 
 const NAV = [
   { href: "/", label: "Home", glyph: "家" },
-  { href: "/#latest", label: "Latest", glyph: "新" },
+  { href: "/#new", label: "New", glyph: "新" },
   { href: "/#schedule", label: "Schedule", glyph: "期" },
   { href: "/#rankings", label: "Rankings", glyph: "榜" },
   { href: "/search", label: "Browse", glyph: "寻" },

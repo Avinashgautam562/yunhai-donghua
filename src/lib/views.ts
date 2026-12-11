@@ -1,6 +1,6 @@
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
-import { getHomeData, getMedia, getMediaBatch, type Media } from "./anilist";
+import { getAiredHistory, getHomeData, getMedia, getMediaBatch, type Media } from "./anilist";
 import {
   displayEpisode,
   expandSchedule,
@@ -11,6 +11,7 @@ import {
 import {
   adminDb,
   getEpisodeSources,
+  getArrivals,
   getSourceIndex,
   sourcesAdminEnabled,
   SOURCES_TAG,
@@ -106,14 +107,56 @@ export async function getHomeView() {
   }
   schedule.sort((a, b) => a.airingAt - b.airingAt);
 
+  // newest aired episode of each show, then only the ones that don't play here yet ("aired, coming to Yunhai")
   const seen = new Set<number>();
-  const latest = schedule
+  const aired = schedule
     .filter((a) => a.airingAt <= now)
     .sort((a, b) => b.airingAt - a.airingAt)
     .filter((a) =>
       seen.has(a.media.id) ? false : (seen.add(a.media.id), true),
+    );
+  const waiting = aired.filter((a) => !a.playable);
+  const lags = await uploadLags(store, waiting.map((a) => a.media.id));
+  const coming = waiting
+    .map((a) => {
+      const lag = lags.get(a.media.id);
+      return {
+        ...a,
+        /** Shows with earlier episodes here are the ones whose official channel uploads them. */
+        onYunhai: Boolean(index[a.media.id]?.length),
+        /** ms; from this show's usual delay between airing in China and the free official upload. */
+        expectedAt: lag == null ? null : (a.airingAt + lag * DAY) * 1000,
+      };
+    })
+    // likely soonest first: a known date, then shows that do come to Yunhai, then the rest
+    .sort(
+      (a, b) =>
+        Number(b.expectedAt != null) - Number(a.expectedAt != null) ||
+        Number(b.onYunhai) - Number(a.onYunhai) ||
+        b.airingAt - a.airingAt,
     )
-    .slice(0, 16);
+    .slice(0, 12);
+
+  const recent = await newEpisodes(index, 12);
+  const recentMedia = new Map(
+    (await getMediaBatch(recent.map((r) => r.mediaId)).catch(() => [])).map((m) => [m.id, m]),
+  );
+  const newOnYunhai = recent
+    .filter((r) => recentMedia.has(r.mediaId))
+    .map((r) => ({
+      media: recentMedia.get(r.mediaId)!,
+      episode: r.episode,
+      addedAt: Math.floor(Date.parse(r.addedAt) / 1000),
+    }));
+
+  // hero: shows that play on Yunhai first (they get a Watch button), from the trending and popular lists
+  const heroPool = [...home.hero, ...home.trending, ...home.allTime, ...home.topRated].filter(
+    (m, i, all) => m.bannerImage && all.findIndex((x) => x.id === m.id) === i,
+  );
+  const hero = [
+    ...heroPool.filter((m) => index[m.id]?.length),
+    ...heroPool.filter((m) => !index[m.id]?.length),
+  ].slice(0, 6);
 
   // AniList orders these lists; shows that play on Yunhai go first, keeping AniList's order within each group
   const playableFirst = <T extends Media>(list: T[]) => [
@@ -130,14 +173,84 @@ export async function getHomeView() {
     onYunhai: [...home.trending, ...home.topRated, ...home.allTime]
       .filter((m) => index[m.id]?.length)
       .map((m) => m.id),
-    hero: home.hero.map((m) => ({
+    hero: hero.map((m) => ({
       ...withNext(m, store, now),
       // newest episode that plays on Yunhai, if any
       watchEpisode: index[m.id]?.at(-1)?.episode ?? null,
     })),
     schedule,
-    latest,
+    coming,
+    newOnYunhai,
   };
+}
+
+/**
+ * "New on Yunhai": new episodes, not a backfill of old ones. Official uploads of the last 14 days (YouTube publish
+ * time, from the importer) that play here, newest episode per show, ordered by when they arrived on Yunhai.
+ */
+async function newEpisodes(index: Index, limit: number) {
+  if (!sourcesAdminEnabled) return [];
+  const since = new Date(Date.now() - 14 * DAY * 1000).toISOString();
+  const { data, error } = await adminDb()
+    .from("import_items")
+    .select("media_id,episode")
+    .eq("status", "added")
+    .gte("published_at", since)
+    .order("published_at", { ascending: false })
+    .limit(400);
+  if (error) {
+    console.error("[home] new episodes:", error.message);
+    return [];
+  }
+  const newest = new Map<number, number>();
+  for (const r of (data ?? []) as { media_id: number | null; episode: number | null }[]) {
+    if (r.media_id == null || r.episode == null || !has(index, r.media_id, r.episode)) continue;
+    if (r.episode > (newest.get(r.media_id) ?? 0)) newest.set(r.media_id, r.episode);
+  }
+  const pairs = [...newest.entries()].sort((a, b) => a[0] - b[0]);
+  const arrived = await getArrivals(pairs);
+  return pairs
+    .map(([mediaId, episode]) => ({ mediaId, episode, addedAt: arrived[`${mediaId}:${episode}`] }))
+    .filter((r) => r.addedAt)
+    .sort((a, b) => b.addedAt.localeCompare(a.addedAt))
+    .slice(0, limit);
+}
+
+/**
+ * Typical days from airing in China to the free official upload, per show: the median over its episodes of the
+ * last 70 days that the importer added (YouTube publish time vs. AniList air time). Shows with no data are left out.
+ */
+async function uploadLags(store: Store, ids: number[]) {
+  const out = new Map<number, number>();
+  if (!ids.length || !sourcesAdminEnabled) return out;
+  const history = await getAiredHistory(ids).catch(() => []);
+  const airedAt = new Map(
+    history.map((a) => [`${a.mediaId}:${displayEpisode(store, a.mediaId, a.episode)}`, a.airingAt]),
+  );
+  const { data, error } = await adminDb()
+    .from("import_items")
+    .select("media_id,episode,published_at")
+    .in("media_id", ids)
+    .eq("status", "added")
+    .not("published_at", "is", null)
+    .order("published_at", { ascending: false })
+    .limit(500);
+  if (error) {
+    console.error("[home] upload lags:", error.message);
+    return out;
+  }
+  const byShow = new Map<number, number[]>();
+  for (const r of (data ?? []) as { media_id: number; episode: number; published_at: string }[]) {
+    const at = airedAt.get(`${r.media_id}:${r.episode}`);
+    if (at == null) continue;
+    const days = (Date.parse(r.published_at) / 1000 - at) / DAY;
+    if (days > -1 && days < 120) byShow.set(r.media_id, [...(byShow.get(r.media_id) ?? []), days]);
+  }
+  for (const [id, lags] of byShow) {
+    lags.sort((a, b) => a - b);
+    out.set(id, Math.max(0, lags[Math.floor(lags.length / 2)]));
+  }
+  return out;
 }
 
 /** Where an episode stands on Yunhai. */

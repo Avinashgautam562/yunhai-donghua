@@ -185,22 +185,11 @@ export async function getHomeData() {
     if (!data.Page.pageInfo.hasNextPage) break;
   }
 
-  // Latest release: the newest aired episode of each show.
-  const seen = new Set<number>();
-  const latest = airing
-    .filter((a) => a.airingAt <= now)
-    .sort((a, b) => b.airingAt - a.airingAt)
-    .filter((a) =>
-      seen.has(a.media.id) ? false : (seen.add(a.media.id), true),
-    )
-    .slice(0, 16);
-
   const hero = lists.trending.media.filter((m) => m.bannerImage).slice(0, 6);
 
   return {
     fetchedAt: now,
     hero,
-    latest,
     schedule: airing,
     trending: lists.trending.media.slice(0, 10),
     topRated: lists.topRated.media,
@@ -248,6 +237,39 @@ export async function getMedia(id: number) {
   );
   if (!data.Media) return null;
   return { ...data.Media, recentEpisodes: data.aired.airingSchedules };
+}
+
+/** Air times over the last 70 days for a few shows (one or two requests). For upload-delay estimates. */
+export async function getAiredHistory(
+  ids: number[],
+): Promise<{ mediaId: number; episode: number; airingAt: number }[]> {
+  "use cache";
+  cacheLife("hours");
+  const list = [...new Set(ids)].filter((id) => id <= LOCAL_BASE).sort((a, b) => a - b);
+  if (!list.length) return [];
+  const now = Math.floor(Date.now() / 1000);
+  const out: { mediaId: number; episode: number; airingAt: number }[] = [];
+  for (let page = 1; page <= 4; page++) {
+    const data = await gql<{
+      Page: {
+        pageInfo: { hasNextPage: boolean };
+        airingSchedules: { mediaId: number; episode: number; airingAt: number }[];
+      };
+    }>(
+      `query ($ids: [Int], $from: Int, $to: Int, $page: Int) {
+        Page(page: $page, perPage: 50) {
+          pageInfo { hasNextPage }
+          airingSchedules(mediaId_in: $ids, airingAt_greater: $from, airingAt_lesser: $to, sort: TIME) {
+            mediaId episode airingAt
+          }
+        }
+      }`,
+      { ids: list, from: now - 70 * 86400, to: now, page },
+    );
+    out.push(...data.Page.airingSchedules);
+    if (!data.Page.pageInfo.hasNextPage) break;
+  }
+  return out;
 }
 
 export async function searchMedia(q: string, genre: string) {
