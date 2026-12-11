@@ -262,9 +262,11 @@ async function Detail({
                             </span>
                           </span>
                         </div>
-                        <p className="truncate px-2.5 py-2 text-[11px] text-mist/55">
-                          {v.servers} {v.servers === 1 ? "server" : "servers"}
-                        </p>
+                        {v.servers > 1 && (
+                          <p className="truncate px-2.5 py-2 text-[11px] text-mist/55">
+                            {v.servers} servers
+                          </p>
+                        )}
                       </Link>
                     ))}
                   </div>

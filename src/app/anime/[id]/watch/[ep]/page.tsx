@@ -94,10 +94,11 @@ async function Player({
               {titleOf(m)}{" "}
               <span className="text-gold">· Episode {episode}</span>
             </h1>
-            <p className="mt-1 text-sm text-mist/55">
-              {sources.length} {sources.length === 1 ? "server" : "servers"} ·
-              switch any time below the player
-            </p>
+            {sources.length > 1 && (
+              <p className="mt-1 text-sm text-mist/55">
+                {sources.length} servers · switch any time below the player
+              </p>
+            )}
           </div>
           <div className="flex gap-2">
             {prev ? (

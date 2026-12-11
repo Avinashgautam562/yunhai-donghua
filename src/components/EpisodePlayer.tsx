@@ -239,6 +239,12 @@ function Player({
         </div>
       )}
 
+      {current.provider === "youtube" && (
+        <p className="mt-2 text-xs text-mist/55">
+          Quality: use the gear icon in the player (up to 4K when the uploader provides it)
+        </p>
+      )}
+
       <ServerPicker
         sources={sources}
         currentId={current.id}
