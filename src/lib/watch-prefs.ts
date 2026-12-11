@@ -116,7 +116,15 @@ function writeFlag(k: string, on: boolean) {
 
 export const autoplayNext = () => readFlag(AUTOPLAY_KEY, true);
 export const setAutoplayNext = (on: boolean) => writeFlag(AUTOPLAY_KEY, on);
-export const theatreMode = () => readFlag(THEATRE_KEY, false);
+/** Theatre mode as chosen in this browser; null when never chosen (then wide screens get it by default). */
+export const theatreChoice = (): boolean | null => {
+  try {
+    const v = localStorage.getItem(THEATRE_KEY);
+    return v == null ? null : v === "1";
+  } catch {
+    return null;
+  }
+};
 export const setTheatreMode = (on: boolean) => writeFlag(THEATRE_KEY, on);
 
 export const clock = (sec: number) => {
