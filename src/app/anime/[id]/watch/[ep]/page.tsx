@@ -1,4 +1,6 @@
+import type { Metadata } from "next";
 import Image from "next/image";
+import { watchMetadata } from "@/lib/seo";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import { isLocalId, movedTarget } from "@/lib/local-shows";
@@ -12,6 +14,13 @@ import { EpisodePlayer } from "@/components/EpisodePlayer";
 import { WatchLayout } from "@/components/WatchLayout";
 import { ComingNote } from "@/components/ComingNote";
 import { NotifyButton } from "@/components/NotifyButton";
+
+export async function generateMetadata(
+  props: PageProps<"/anime/[id]/watch/[ep]">,
+): Promise<Metadata> {
+  const { id, ep } = await props.params;
+  return watchMetadata(Number(id), Number(ep));
+}
 
 export default function WatchPage(props: PageProps<"/anime/[id]/watch/[ep]">) {
   return (

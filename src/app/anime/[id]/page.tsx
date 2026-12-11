@@ -1,4 +1,6 @@
+import type { Metadata } from "next";
 import Image from "next/image";
+import { showMetadata } from "@/lib/seo";
 import { LiveIframe } from "@/components/LiveIframe";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
@@ -13,6 +15,13 @@ import { NotifyButton } from "@/components/NotifyButton";
 import { RecordView } from "@/components/RecordView";
 import { EpisodeGrid } from "@/components/EpisodeGrid";
 import { accountsEnabled } from "@/lib/supabase/server";
+
+export async function generateMetadata(
+  props: PageProps<"/anime/[id]">,
+): Promise<Metadata> {
+  const { id } = await props.params;
+  return showMetadata(Number(id));
+}
 
 export default function AnimePage(props: PageProps<"/anime/[id]">) {
   return (
