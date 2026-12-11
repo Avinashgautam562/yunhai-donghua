@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useId, useRef, useState } from "react";
 
-type Suggestion = { id: number; title: string; sub: string; cover: string | null; onYunhai: boolean };
+type Suggestion = { id: number; href?: string; title: string; sub: string; cover: string | null; onYunhai: boolean };
 
 /** The search box: suggestions while typing, a search button, and it shows the current search on /search. */
 export function SearchBox({ defaultValue }: { defaultValue?: string }) {
@@ -75,7 +75,7 @@ function SearchField({ initial }: { initial: string }) {
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (active >= 0 && shown[active]) return go(`/anime/${shown[active].id}`);
+    if (active >= 0 && shown[active]) return go(shown[active].href ?? `/anime/${shown[active].id}`);
     go(q ? `/search?q=${encodeURIComponent(q)}` : "/search");
   }
 
@@ -141,7 +141,7 @@ function SearchField({ initial }: { initial: string }) {
             {shown.map((s, i) => (
               <li key={s.id} id={`${listId}-${i}`} role="option" aria-selected={i === active}>
                 <Link
-                  href={`/anime/${s.id}`}
+                  href={s.href ?? `/anime/${s.id}`}
                   onClick={() => setOpen(false)}
                   onMouseEnter={() => setActive(i)}
                   className={`flex items-center gap-3 px-3 py-2 transition ${i === active ? "bg-white/[0.08]" : ""}`}

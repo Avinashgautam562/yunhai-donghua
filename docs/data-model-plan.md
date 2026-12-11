@@ -325,3 +325,8 @@ Undo: `delete from public.shows;` removes everything under the shows and empties
 - **6c, later:** search on `show_aliases`, after the top-5 comparison.
 - **Guest data conversion dropped:** bookmarks, history, playback positions and follows stay keyed by page id, which
   is each season's id in the model, so the new pages read them as they are.
+
+**Step 6c, search on whole shows (11 Dec 2026):** `src/lib/model/catalogue.ts` builds one search entry per show from
+`show_aliases` plus its seasons' titles, shaped like a catalogue entry so the same matching applies. The search page
+and the search box list each show once (linking to `/donghua/<slug>`), skip AniList results that are seasons of those
+shows, and still list pages not in the model yet. Compared on 50 fixed queries before and after; reviewed before push.

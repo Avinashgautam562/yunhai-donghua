@@ -11,6 +11,9 @@ import {
 import { getCatalogue, matchCatalogue } from "./catalogue";
 import { spacedPinyin } from "./pinyin";
 import { getSourceIndex } from "./sources";
+import { searchEntries } from "./model/catalogue";
+import { pagePaths } from "./model/paths";
+import { showHref } from "./links";
 
 export type SearchResult = {
   results: Media[];
@@ -49,9 +52,21 @@ async function browsePlayable(f: BrowseQuery): Promise<SearchResult> {
   };
 }
 
+/** Matches among shows on Yunhai (one entry per show), and every page id those matches stand for. */
+async function localMatches(q: string) {
+  const { entries, covered } = await searchEntries().catch((e) => {
+    console.error("[search] catalogue:", e);
+    return { entries: [] as Awaited<ReturnType<typeof getCatalogue>>, covered: new Map<number, number[]>() };
+  });
+  const matches = matchCatalogue(entries, q);
+  const shown = new Set(matches.flatMap((m) => covered.get(m.id) ?? [m.id]));
+  return { matches, shown, failed: !entries.length };
+}
+
 /**
  * Browse and search. Searching puts shows on Yunhai that match (also by joined pinyin or initials) ahead of AniList's
- * results on the first page; if AniList finds nothing for joined pinyin ("xianni"), it asks again with spaced syllables.
+ * results on the first page, one card per show; AniList's results skip the seasons of those shows. If AniList finds
+ * nothing for joined pinyin ("xianni"), it asks again with spaced syllables.
  */
 export async function searchDonghua(f: BrowseQuery): Promise<SearchResult> {
   if (f.playable) return browsePlayable(f);
@@ -65,27 +80,23 @@ export async function searchDonghua(f: BrowseQuery): Promise<SearchResult> {
       return { results: [], total: null, hasNextPage: false, failed: true };
     }
   }
-  const [remote, catalogue] = await Promise.all([
+  const [remote, found] = await Promise.all([
     browseMedia({ ...filter, page: 1 }).catch((e) => {
       console.error("[search]", e);
       return null;
     }),
-    getCatalogue().catch((e) => {
-      console.error("[search] catalogue:", e);
-      return [];
-    }),
+    localMatches(f.q),
   ]);
   let anilist = remote;
   const spaced = spacedPinyin(f.q);
   if (anilist && anilist.media.length === 0 && spaced)
     anilist = await browseMedia({ ...filter, q: spaced, page: 1 }).catch(() => null);
-  let local = matchCatalogue(catalogue, f.q);
+  let local: Media[] = found.matches;
   if (f.genre) local = local.filter((m) => m.genres.includes(f.genre));
   if (f.status) local = local.filter((m) => m.status === STATUS_OF[f.status as BrowseStatus]);
   const seen = new Set<number>();
-  const results = [...local, ...(anilist?.media ?? [])].filter(
-    (m) => !seen.has(m.id) && seen.add(m.id),
-  );
+  const others = (anilist?.media ?? []).filter((m) => !found.shown.has(m.id));
+  const results = [...local, ...others].filter((m) => !seen.has(m.id) && seen.add(m.id));
   const extra = results.length - (anilist?.media.length ?? 0);
   return {
     results,
@@ -97,6 +108,8 @@ export async function searchDonghua(f: BrowseQuery): Promise<SearchResult> {
 
 export type Suggestion = {
   id: number;
+  /** The show's page: /donghua/<slug>, or /anime/<id> outside the shows model. */
+  href: string;
   title: string;
   sub: string;
   cover: string | null;
@@ -105,13 +118,9 @@ export type Suggestion = {
 
 /** Up to 7 quick suggestions while typing: shows on Yunhai first, AniList only to fill a short list. */
 export async function suggest(q: string): Promise<{ results: Suggestion[]; partial: boolean }> {
-  let partial = false;
-  const catalogue = await getCatalogue().catch((e) => {
-    console.error("[search] catalogue:", e);
-    partial = true;
-    return [];
-  });
-  let list: Media[] = matchCatalogue(catalogue, q).slice(0, 7);
+  const found = await localMatches(q);
+  let partial = found.failed;
+  let list: Media[] = found.matches.slice(0, 7);
   // two Chinese characters are already a full name (仙逆), two letters aren't
   if (list.length < 4 && (q.length >= 3 || /\p{Script=Han}/u.test(q))) {
     let more = await searchMedia(q, "").catch(() => {
@@ -120,12 +129,14 @@ export async function suggest(q: string): Promise<{ results: Suggestion[]; parti
     });
     const spaced = spacedPinyin(q);
     if (!more.length && spaced) more = await searchMedia(spaced, "").catch(() => [] as Media[]);
-    const seen = new Set(list.map((m) => m.id));
+    const seen = new Set([...list.map((m) => m.id), ...found.shown]);
     list = [...list, ...more.filter((m) => !seen.has(m.id))].slice(0, 7);
   }
   const index = await getSourceIndex().catch(() => ({}) as Record<number, unknown>);
+  const paths = await pagePaths(list.map((m) => m.id));
   const results = list.map((m) => ({
     id: m.id,
+    href: showHref(m.id, paths),
     title: m.title.english || m.title.romaji || m.title.native || "Untitled",
     sub: [m.title.native, m.seasonYear, m.format?.replace("_", " ")].filter(Boolean).join(" · "),
     cover: m.coverImage.large,
