@@ -4,6 +4,7 @@ import { MobileMenu } from "./MobileMenu";
 import { Suspense } from "react";
 import { AccountButton, AccountButtonFallback } from "./account";
 import { HeaderBell } from "./HeaderBell";
+import { AuthSync } from "./AuthSync";
 
 const NAV = [
   { href: "/", label: "Home", glyph: "家" },
@@ -52,6 +53,7 @@ export function Header() {
           <SearchBox />
         </div>
         <div className="ml-auto flex items-center gap-2 sm:ml-0">
+          <AuthSync />
           <HeaderBell />
           <Suspense fallback={<AccountButtonFallback />}>
             <AccountButton />
