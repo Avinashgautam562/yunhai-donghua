@@ -35,7 +35,8 @@ const noSession = {
     detectSessionInUrl: false,
   },
 };
-const publicDb = () => createSupabase(URL!, PUBLIC_KEY!, noSession);
+/** The public key: sees only what visitors may see (active servers, published shows). */
+export const publicDb = () => createSupabase(URL!, PUBLIC_KEY!, noSession);
 export const adminDb = () => {
   if (!sourcesAdminEnabled) throw new Error("SUPABASE_SECRET_KEY is not set");
   return createSupabase(URL!, SECRET_KEY!, noSession);

@@ -64,8 +64,51 @@ async function checkShowPath(request: NextRequest): Promise<NextResponse | null>
   }
 }
 
+// ── /donghua/<slug>[/<season>[/<episode>]] (data model step 4) ──
+
+const DONGHUA_PATH = /^\/donghua\/([^/]+)(?:\/([^/]+)(?:\/([^/]+))?)?\/?$/;
+type DonghuaStatus = { kind: "ok"; seasons: Record<string, number | null> } | { kind: "missing" } | { kind: "unknown" };
+const knownShows = new Map<string, { status: DonghuaStatus; until: number }>();
+
+async function donghuaStatus(origin: string, slug: string): Promise<DonghuaStatus> {
+  const hit = knownShows.get(slug);
+  if (hit && hit.until > Date.now()) return hit.status;
+  try {
+    const res = await fetch(`${origin}/api/donghua/${slug}`, { signal: AbortSignal.timeout(6_000) });
+    if (!res.ok) return { kind: "unknown" };
+    const status = (await res.json()) as DonghuaStatus;
+    if (status.kind !== "unknown") {
+      if (knownShows.size > 5_000) knownShows.clear();
+      knownShows.set(slug, { status, until: Date.now() + KEEP_MS });
+    }
+    return status;
+  } catch {
+    return { kind: "unknown" };
+  }
+}
+
+/** Same as checkShowPath, for the show's own URLs: a wrong slug, season or episode is a real 404. */
+async function checkDonghuaPath(request: NextRequest): Promise<NextResponse | null> {
+  const m = DONGHUA_PATH.exec(request.nextUrl.pathname);
+  if (!m) return null;
+  const [, slug, season, ep] = m;
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) || slug.length > 80) return notFound(request);
+  if (season !== undefined && !/^[a-z0-9-]{1,20}$/.test(season)) return notFound(request);
+  if (ep !== undefined && !/^\d{1,5}$/.test(ep)) return notFound(request);
+  const status = await donghuaStatus(request.nextUrl.origin, slug);
+  if (status.kind === "missing") return notFound(request);
+  if (status.kind !== "ok" || season === undefined) return null;
+  if (!Object.hasOwn(status.seasons, season)) return notFound(request);
+  const page = status.seasons[season];
+  if (ep === undefined || page == null) return page == null ? notFound(request) : null;
+  // the episode must play on Yunhai, as on /anime/<id>/watch/<ep>
+  const show = await showStatus(request.nextUrl.origin, page);
+  if (show.kind === "ok" && !show.episodes.includes(Number(ep))) return notFound(request);
+  return null;
+}
+
 export async function proxy(request: NextRequest) {
-  const early = await checkShowPath(request);
+  const early = (await checkShowPath(request)) ?? (await checkDonghuaPath(request));
   if (early) return early;
   return refreshSession(request);
 }
