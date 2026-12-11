@@ -30,7 +30,29 @@ const FIELDS = `
   nextAiringEpisode { episode airingAt }
 `;
 
+/** After a failed build, this server instance waits this long before asking AniList again. */
+const RETRY_AFTER_MS = 2 * 60_000;
+let failedAt = 0;
+let building: Promise<CatalogueShow[]> | null = null;
+
+/**
+ * The catalogue, built at most once at a time per server instance. A failed build (AniList busy) isn't retried for
+ * two minutes: every search would otherwise start its own ~11 AniList requests and keep the rate limit tripped.
+ */
 export async function getCatalogue(): Promise<CatalogueShow[]> {
+  if (Date.now() - failedAt < RETRY_AFTER_MS) throw new Error("catalogue: AniList was busy, trying again shortly");
+  building ??= buildCatalogue()
+    .catch((e) => {
+      failedAt = Date.now();
+      throw e;
+    })
+    .finally(() => {
+      building = null;
+    });
+  return building;
+}
+
+async function buildCatalogue(): Promise<CatalogueShow[]> {
   "use cache";
   cacheTag(SOURCES_TAG);
   cacheLife("hours");
