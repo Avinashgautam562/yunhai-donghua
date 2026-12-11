@@ -128,13 +128,15 @@ async function readGraph(start: number[]): Promise<Entry[]> {
   cacheTag(SOURCES_TAG);
   cacheLife("hours");
   const seen = new Map<number, Entry>();
-  let queue = [...new Set(start)];
+  // a page with videos is kept whatever AniList's country says (侍灵演武 is filed under JP)
+  const withVideos = new Set(start);
+  let queue = [...withVideos];
   while (queue.length && seen.size < MAX_ENTRIES) {
     const batch = queue.slice(0, 50);
     queue = queue.slice(50);
     const page = await paced(batch);
     for (const e of page.Page.media) {
-      if (!LISTED.has(e.countryOfOrigin ?? "")) continue;
+      if (!LISTED.has(e.countryOfOrigin ?? "") && !withVideos.has(e.id)) continue;
       seen.set(e.id, e);
       for (const r of e.relations.edges) {
         const n = r.node;
@@ -473,6 +475,7 @@ function proposeShow(part: Entry[], index: Record<number, { episode: number }[]>
   const english = nameOf(main.title.english);
   const pinyin = nameOf(main.title.romaji);
   if (!english) flags.push("No English title: slug from pinyin");
+  if (KANA.test(main.title.native ?? "") && !chineseName(main)) flags.push("Chinese title is the Japanese one: AniList has no Chinese name");
   if (seasons.some((s) => s.kind === "arc")) flags.push(`${seasons.filter((s) => s.kind === "arc").length} arcs`);
   const guessed = sorted.filter((e, i) => seasons[i].kind === "season" && seasons[i].number! > 1 && seasonMarker(e, root) == null);
   if (guessed.length) flags.push("Season numbers guessed from order");
@@ -494,7 +497,7 @@ function proposeShow(part: Entry[], index: Record<number, { episode: number }[]>
     key: String(Math.min(...part.map((e) => e.id))),
     slug: slugify(english ?? pinyin ?? "") || `show-${main.id}`,
     titleEn: english,
-    titleZh: titleRoot(main.title.native ?? "") || root || main.title.native || main.title.romaji || `#${main.id}`,
+    titleZh: chineseName(main) || titleRoot(main.title.native ?? "") || root || main.title.native || main.title.romaji || `#${main.id}`,
     titlePinyin: pinyin,
     status,
     posterUrl: main.coverImage.extraLarge ?? main.coverImage.large,
@@ -504,6 +507,13 @@ function proposeShow(part: Entry[], index: Record<number, { episode: number }[]>
     aliases: aliasesOf(part, root),
     flags,
   };
+}
+
+const KANA = /[\u3040-\u30ff]/;
+/** AniList files a few Chinese shows under their Japanese release (時間の支配者): use a Chinese alternative title then. */
+function chineseName(e: Entry): string | null {
+  if (!KANA.test(e.title.native ?? "")) return null;
+  return e.synonyms.find((x) => /\p{Script=Han}/u.test(x) && !KANA.test(x) && x.length <= 300) ?? null;
 }
 
 function aliasesOf(part: Entry[], root: string): ProposedShow["aliases"] {
