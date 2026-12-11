@@ -29,10 +29,13 @@ export function ShowBody({
   view,
   watchBase,
   seasonNav,
+  ld,
 }: {
   view: ShowView;
   watchBase: string;
   seasonNav?: ReactNode;
+  /** The page's own address (and the show's name) for structured data; default /anime/<id>. */
+  ld?: { url: string; name?: string };
 }) {
   const m = view.media;
 
@@ -87,7 +90,7 @@ export function ShowBody({
 
   return (
     <main>
-      <JsonLd data={seriesJsonLd(m)} />
+      <JsonLd data={seriesJsonLd(m, ld)} />
       {/* banner */}
       <div className="relative -mt-[76px] h-[380px] overflow-hidden">
         {(m.bannerImage || cover) && (

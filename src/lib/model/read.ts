@@ -51,45 +51,47 @@ function withKeys(seasons: Omit<ModelSeason, "key">[]): ModelSeason[] {
   return seasons.map((s, i) => ({ ...s, key: keys[i] }));
 }
 
-export async function getModelShow(slug: string): Promise<ModelShow | null> {
-  "use cache";
-  cacheTag(MODEL_TAG);
-  cacheLife("hours");
-  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) || slug.length > 80) return null;
-  const { data, error } = await publicDb()
-    .from("shows")
-    .select(
-      "id, slug, title_en, title_zh, title_pinyin, status, poster_url, seasons(id, kind, number, sort_order, title, anilist_id, starts_on, episodes(count))",
-    )
-    .eq("slug", slug)
-    .maybeSingle();
-  if (error) throw new Error(`shows: ${error.message}`);
-  if (!data) return null;
+const SHOW_COLUMNS =
+  "id, slug, title_en, title_zh, title_pinyin, status, poster_url, seasons(id, kind, number, sort_order, title, anilist_id, starts_on, episodes(count))";
 
-  type Row = {
-    id: number;
-    kind: ModelSeason["kind"];
-    number: number | null;
-    sort_order: number;
-    title: string | null;
-    anilist_id: number | null;
-    starts_on: string | null;
-    episodes: { count: number }[];
-  };
-  const rows = ((data.seasons ?? []) as Row[]).sort((a, b) => a.sort_order - b.sort_order);
-  // each season's old page id (server-only table)
+type SeasonRow = {
+  id: number;
+  kind: ModelSeason["kind"];
+  number: number | null;
+  sort_order: number;
+  title: string | null;
+  anilist_id: number | null;
+  starts_on: string | null;
+  episodes: { count: number }[];
+};
+type ShowRow = {
+  id: number;
+  slug: string;
+  title_en: string | null;
+  title_zh: string;
+  title_pinyin: string | null;
+  status: string | null;
+  poster_url: string | null;
+  seasons: SeasonRow[] | null;
+};
+
+/** Each season's old page id (server-only table), for the given season ids, or all of them. */
+async function pageIds(seasonIds?: number[]): Promise<Map<number, number>> {
   const pages = new Map<number, number>();
-  if (rows.length) {
-    const r = await adminDb()
-      .from("show_redirects")
-      .select("from_anilist_id, season_id")
-      .in(
-        "season_id",
-        rows.map((x) => x.id),
-      );
+  if (seasonIds && !seasonIds.length) return pages;
+  for (let from = 0; ; from += 1000) {
+    let q = adminDb().from("show_redirects").select("from_anilist_id, season_id");
+    if (seasonIds) q = q.in("season_id", seasonIds);
+    const r = await q.order("from_anilist_id").range(from, from + 999);
     if (r.error) throw new Error(`show_redirects: ${r.error.message}`);
     for (const x of r.data) pages.set(x.season_id, x.from_anilist_id);
+    if (r.data.length < 1000) break;
   }
+  return pages;
+}
+
+function toModelShow(data: ShowRow, pages: Map<number, number>): ModelShow {
+  const rows = [...(data.seasons ?? [])].sort((a, b) => a.sort_order - b.sort_order);
   return {
     id: data.id,
     slug: data.slug,
@@ -113,6 +115,32 @@ export async function getModelShow(slug: string): Promise<ModelShow | null> {
     ),
   };
 }
+
+export async function getModelShow(slug: string): Promise<ModelShow | null> {
+  "use cache";
+  cacheTag(MODEL_TAG);
+  cacheLife("hours");
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) || slug.length > 80) return null;
+  const { data, error } = await publicDb().from("shows").select(SHOW_COLUMNS).eq("slug", slug).maybeSingle();
+  if (error) throw new Error(`shows: ${error.message}`);
+  if (!data) return null;
+  const row = data as ShowRow;
+  return toModelShow(row, await pageIds((row.seasons ?? []).map((x) => x.id)));
+}
+
+/** Every published show, for links and the sitemap. One cached read. */
+export async function getAllModelShows(): Promise<ModelShow[]> {
+  "use cache";
+  cacheTag(MODEL_TAG);
+  cacheLife("hours");
+  const { data, error } = await publicDb().from("shows").select(SHOW_COLUMNS).order("id").range(0, 4999);
+  if (error) throw new Error(`shows: ${error.message}`);
+  const pages = await pageIds();
+  return (data as ShowRow[]).map((row) => toModelShow(row, pages));
+}
+
+/** The show's name for titles: English, else pinyin, else Chinese. */
+export const showName = (show: ModelShow) => show.titleEn || show.titlePinyin || show.titleZh;
 
 /** The season the show page opens on: the newest numbered season with videos, else any with videos, else the first. */
 export function defaultSeason(show: ModelShow): ModelSeason | null {

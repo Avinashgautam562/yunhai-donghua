@@ -3,20 +3,20 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { showMetadata } from "@/lib/seo";
 import { getShowView } from "@/lib/views";
-import { defaultSeason, getModelShow } from "@/lib/model/read";
+import { defaultSeason, getModelShow, showName } from "@/lib/model/read";
 import { ShowBody } from "@/components/ShowBody";
 import { SeasonNav } from "@/components/SeasonNav";
 
 /**
- * A show under its own name (data model step 4, in parallel with /anime/<id>, hidden from search engines).
- * Opens on the newest season with videos; the canonical URL is still that season's /anime/<id>.
+ * A show under its own name, opening on its newest season with videos. Its canonical URL; that season's own page
+ * (/donghua/<slug>/<season>) points here.
  */
 export async function generateMetadata(props: PageProps<"/donghua/[slug]">): Promise<Metadata> {
   const { slug } = await props.params;
   const show = await getModelShow(slug);
   const season = show && defaultSeason(show);
-  if (!show || !season?.pageId) return { robots: { index: false, follow: false } };
-  return { ...(await showMetadata(season.pageId)), robots: { index: false, follow: false } };
+  if (!show || !season?.pageId) return { title: "Not found", robots: { index: false } };
+  return showMetadata(season.pageId, { path: `/donghua/${show.slug}`, title: showName(show) });
 }
 
 export default function DonghuaShowPage(props: PageProps<"/donghua/[slug]">) {
@@ -39,6 +39,7 @@ async function Show({ params }: { params: PageProps<"/donghua/[slug]">["params"]
       view={view}
       watchBase={`/donghua/${show.slug}/${season.key}`}
       seasonNav={<SeasonNav show={show} current={season} />}
+      ld={{ url: `/donghua/${show.slug}`, name: showName(show) }}
     />
   );
 }

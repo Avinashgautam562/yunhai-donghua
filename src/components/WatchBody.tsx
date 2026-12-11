@@ -24,7 +24,7 @@ export function WatchBody({ view, showHref, watchBase }: { view: WatchView; show
   const thumb = episodes.find((e) => e.episode === episode)?.thumbnail;
   const main = (
       <>
-        <JsonLd data={episodeJsonLd(m, episode, thumb)} />
+        <JsonLd data={episodeJsonLd(m, episode, thumb, { url: `${watchBase}/${episode}`, seriesUrl: showHref })} />
         <RecordView
           accounts={accountsEnabled}
           mediaId={m.id}

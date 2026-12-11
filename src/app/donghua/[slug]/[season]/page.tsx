@@ -3,17 +3,18 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { showMetadata } from "@/lib/seo";
 import { getShowView } from "@/lib/views";
-import { getModelShow } from "@/lib/model/read";
+import { defaultSeason, getModelShow } from "@/lib/model/read";
 import { ShowBody } from "@/components/ShowBody";
 import { SeasonNav } from "@/components/SeasonNav";
 
-/** One season, arc, special or film of a show (data model step 4; hidden from search engines). */
+/** One season, arc, special or film of a show. The season the show page opens on points its canonical URL there. */
 export async function generateMetadata(props: PageProps<"/donghua/[slug]/[season]">): Promise<Metadata> {
   const { slug, season: key } = await props.params;
   const show = await getModelShow(slug);
   const season = show?.seasons.find((s) => s.key === key);
-  if (!season?.pageId) return { robots: { index: false, follow: false } };
-  return { ...(await showMetadata(season.pageId)), robots: { index: false, follow: false } };
+  if (!show || !season?.pageId) return { title: "Not found", robots: { index: false } };
+  const path = defaultSeason(show)?.key === season.key ? `/donghua/${show.slug}` : `/donghua/${show.slug}/${season.key}`;
+  return showMetadata(season.pageId, { path });
 }
 
 export default function DonghuaSeasonPage(props: PageProps<"/donghua/[slug]/[season]">) {
@@ -36,6 +37,7 @@ async function Season({ params }: { params: PageProps<"/donghua/[slug]/[season]"
       view={view}
       watchBase={`/donghua/${show.slug}/${season.key}`}
       seasonNav={<SeasonNav show={show} current={season} />}
+      ld={{ url: defaultSeason(show)?.key === season.key ? `/donghua/${show.slug}` : `/donghua/${show.slug}/${season.key}` }}
     />
   );
 }

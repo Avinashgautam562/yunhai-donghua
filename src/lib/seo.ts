@@ -25,24 +25,26 @@ function synopsis(description: string | null) {
   return first ? metaDescription(first) : null;
 }
 
-export async function showMetadata(id: number): Promise<Metadata> {
+/** A show page. `at` gives its own address and, for a whole show, its name (default: /anime/<id>, AniList's title). */
+export async function showMetadata(id: number, at?: { path: string; title?: string }): Promise<Metadata> {
   const m = await mediaOrNull(id);
   if (!m) return NOT_FOUND;
-  const title = titleOf(m);
+  const title = at?.title ?? titleOf(m);
   const native = m.title.native && m.title.native !== title ? ` (${m.title.native})` : "";
   return pageMeta({
     title,
     description:
       synopsis(m.description) ??
       `${title}${native}: donghua guide, airing schedule and official free episodes on Yunhai.`,
-    path: `/anime/${m.id}`,
+    path: at?.path ?? `/anime/${m.id}`,
     image: m.coverImage.extraLarge || m.coverImage.large,
     imageAlt: `${title} poster`,
     type: "video.tv_show",
   });
 }
 
-export async function watchMetadata(id: number, episode: number): Promise<Metadata> {
+/** A watch page; `path` is its own address (default /anime/<id>/watch/<ep>). */
+export async function watchMetadata(id: number, episode: number, path?: string): Promise<Metadata> {
   const [m, index] = await Promise.all([mediaOrNull(id), getSourceIndex()]);
   if (!m || !Number.isInteger(episode)) return NOT_FOUND;
   const title = titleOf(m);
@@ -56,7 +58,7 @@ export async function watchMetadata(id: number, episode: number): Promise<Metada
     description: metaDescription(
       `Watch ${title}${native} episode ${episode}, embedded from the official YouTube channel. ${synopsis(m.description) ?? ""}`,
     ),
-    path: `/anime/${m.id}/watch/${episode}`,
+    path: path ?? `/anime/${m.id}/watch/${episode}`,
     image: thumb || m.coverImage.extraLarge || m.coverImage.large,
     imageAlt: `${title} episode ${episode}`,
     type: "video.episode",
@@ -83,8 +85,8 @@ const isoDate = (d?: { year: number | null; month: number | null; day: number | 
     : undefined;
 
 /** schema.org TVSeries for a show page. */
-export function seriesJsonLd(m: SeriesInput) {
-  const name = titleOf(m);
+export function seriesJsonLd(m: SeriesInput, at?: { url: string; name?: string }) {
+  const name = at?.name ?? titleOf(m);
   const alternates = [m.title.native, m.title.romaji].filter(
     (t): t is string => Boolean(t) && t !== name,
   );
@@ -93,7 +95,7 @@ export function seriesJsonLd(m: SeriesInput) {
     "@type": "TVSeries",
     name,
     ...(alternates.length ? { alternateName: alternates } : {}),
-    url: absoluteUrl(`/anime/${m.id}`),
+    url: absoluteUrl(at?.url ?? `/anime/${m.id}`),
     ...(synopsis(m.description) ? { description: synopsis(m.description) } : {}),
     ...(m.coverImage.extraLarge || m.coverImage.large
       ? { image: m.coverImage.extraLarge || m.coverImage.large }
@@ -109,20 +111,25 @@ export function seriesJsonLd(m: SeriesInput) {
 }
 
 /** schema.org TVEpisode for a watch page. */
-export function episodeJsonLd(m: SeriesInput, episode: number, thumbnail?: string | null) {
+export function episodeJsonLd(
+  m: SeriesInput,
+  episode: number,
+  thumbnail: string | null | undefined,
+  at: { url: string; seriesUrl: string },
+) {
   const name = titleOf(m);
   return {
     "@context": "https://schema.org",
     "@type": "TVEpisode",
     name: `${name} - Episode ${episode}`,
     episodeNumber: episode,
-    url: absoluteUrl(`/anime/${m.id}/watch/${episode}`),
+    url: absoluteUrl(at.url),
     ...(thumbnail || m.coverImage.large ? { image: thumbnail || m.coverImage.large } : {}),
     inLanguage: "zh",
     partOfSeries: {
       "@type": "TVSeries",
       name,
-      url: absoluteUrl(`/anime/${m.id}`),
+      url: absoluteUrl(at.seriesUrl),
     },
   };
 }

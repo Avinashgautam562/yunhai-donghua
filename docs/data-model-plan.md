@@ -309,3 +309,19 @@ Undo: `delete from public.shows;` removes everything under the shows and empties
   - Tested on a local Postgres 16: it runs twice without errors, fills rows when written as a viewer and as the server, viewers still can't read `show_redirects` or call the functions, deleting a show leaves the rows with null ids, and the rollback in its header removes everything.
 - **Guest browser data moves to step 6:** `/api/id-map` and the localStorage `v2` keys ship in the same release that
   switches the URLs, because nothing reads show ids before then. Merging bookmarks of two seasons of one show also happens in step 6.
+
+**Step 6 split, decided 11 Dec 2026:**
+- **6a (pushed, 974a730):** one link helper (`src/lib/links.ts`, `src/lib/model/paths.ts`), off until 6b.
+- **6b, the switch:** `MODEL_URLS = true` in `src/lib/model/paths.ts`.
+  - Proxy sends `/anime/<id>` with a 308 to the show page (`/donghua/<slug>` for the season the show opens on, else
+    `/donghua/<slug>/<season>`), and `/anime/<id>/watch/<ep>` to `/donghua/<slug>/<season>/<ep>`. Pages outside the
+    model (no videos yet) keep `/anime/<id>`.
+  - `/donghua` pages are indexed, with their own canonical URL and JSON-LD; the show page is titled with the show's
+    name; the season it opens on points its canonical at the show page.
+  - The sitemap lists the new addresses (show pages, the other seasons, every playable episode).
+  - Links built in the browser (search box, header bell, history cards) still say `/anime/<id>` and get one redirect.
+  - *Undo:* set `MODEL_URLS = false` and redeploy; everything goes back to `/anime` (browsers and Google may keep
+    the 308s for a while).
+- **6c, later:** search on `show_aliases`, after the top-5 comparison.
+- **Guest data conversion dropped:** bookmarks, history, playback positions and follows stay keyed by page id, which
+  is each season's id in the model, so the new pages read them as they are.

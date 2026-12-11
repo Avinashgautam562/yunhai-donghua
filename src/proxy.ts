@@ -54,10 +54,15 @@ async function checkShowPath(request: NextRequest): Promise<NextResponse | null>
       to.pathname = rawEp ? `/anime/${status.to}/watch/${rawEp}` : `/anime/${status.to}`;
       return NextResponse.redirect(to, 308);
     }
-    case "ok":
+    case "ok": {
       if (rawEp !== undefined && !status.episodes.includes(Number(rawEp)))
         return notFound(request);
-      return null;
+      // the page lives in the shows model now: send it (and search engines) to its own address
+      if (!status.path || !status.seasonPath) return null;
+      const to = request.nextUrl.clone();
+      to.pathname = rawEp ? `${status.seasonPath}/${rawEp}` : status.path;
+      return NextResponse.redirect(to, 308);
+    }
     default:
       // AniList didn't answer: let the page render as before
       return null;

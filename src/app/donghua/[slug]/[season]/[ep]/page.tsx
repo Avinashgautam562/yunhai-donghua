@@ -6,13 +6,13 @@ import { getWatchView } from "@/lib/views";
 import { getModelShow } from "@/lib/model/read";
 import { WatchBody } from "@/components/WatchBody";
 
-/** Watching an episode of a season (data model step 4; hidden from search engines). */
+/** Watching an episode of a season. */
 export async function generateMetadata(props: PageProps<"/donghua/[slug]/[season]/[ep]">): Promise<Metadata> {
   const { slug, season: key, ep } = await props.params;
   const show = await getModelShow(slug);
   const season = show?.seasons.find((s) => s.key === key);
-  if (!season?.pageId) return { robots: { index: false, follow: false } };
-  return { ...(await watchMetadata(season.pageId, Number(ep))), robots: { index: false, follow: false } };
+  if (!show || !season?.pageId) return { title: "Not found", robots: { index: false } };
+  return watchMetadata(season.pageId, Number(ep), `/donghua/${show.slug}/${season.key}/${ep}`);
 }
 
 export default function DonghuaWatchPage(props: PageProps<"/donghua/[slug]/[season]/[ep]">) {

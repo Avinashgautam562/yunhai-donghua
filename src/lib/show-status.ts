@@ -7,8 +7,11 @@ import { getLocalShows, isLocalId } from "./local-shows";
 const LISTED = new Set(["CN", "TW"]);
 
 export type ShowStatus =
-  /** A page exists; `episodes` are the ones playable on Yunhai. */
-  | { kind: "ok"; episodes: number[] }
+  /**
+   * A page exists; `episodes` are the ones playable on Yunhai. `path` (the show page) and `seasonPath` (where its
+   * episodes live) are its addresses in the shows model, added by /api/exists.
+   */
+  | { kind: "ok"; episodes: number[]; path?: string; seasonPath?: string }
   /** No such show, or not a Chinese one. */
   | { kind: "missing" }
   /** A Yunhai page that moved to AniList's page for the show. */
