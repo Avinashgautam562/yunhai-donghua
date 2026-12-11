@@ -1,6 +1,7 @@
 # Yunhai data model: our own shows, seasons and episodes
 
-Status: **plan only, nothing built.** Written 11 Dec 2026 after the external review of 10 Dec.
+Status: **plan only, nothing built** (apart from the Bangumi links in section 5, merged separately). Written 11 Dec 2026
+after the external review of 10 Dec; section 5 updated the same day after merging `0de03a1`.
 Nothing here is implemented until it is approved. Every database change is a migration that needs approval first.
 
 ## Why
@@ -163,19 +164,43 @@ limit 20;
 
 ## 5. Bangumi as the second source
 
-`POST https://api.bgm.tv/v0/search/subjects` with `{"keyword": …, "filter": {"type": [2], "meta_tags": ["中国"]}}`,
-no key, descriptive User-Agent (`Yunhai/1.0 (+https://yunhai-donghua.vercel.app)`). Checked 11 Dec: "完美世界"
-returns 13 subjects, one per season (第二季, 第三季…), with `date`, `eps` and `platform`. `name_cn` is sometimes empty,
-so `name` (Chinese) is the key.
+### Already built (commit `0de03a1`, merged 11 Dec 2026)
 
-- **When:** only for importer groups AniList can't match (today these become "Make Yunhai page"), and to fill air
-  dates for seasons AniList has no schedule for.
-- **Match to AniList:** same season if the native title matches after normalising (strip spaces, 第N季 ↔ N,
-  full-width digits) **and** start dates are within 14 days. Otherwise it's a Bangumi-only season.
-- **Group:** a Bangumi season joins an existing show through the title root (`完美世界 第四季` → 完美世界), queued
-  for review like AniList groups.
-- **Etiquette:** cached for a day per subject; no bulk crawl; at most a few requests per import run.
-- **What Bangumi doesn't give:** English titles. Those come from AniList when matched, else from the official
+Yunhai's own pages (the 18 shows AniList doesn't list) can already be linked to a Bangumi subject:
+- **Client:** `src/lib/bangumi.ts` calls Bangumi's public v0 API (no key) with Yunhai's own User-Agent. It sends one
+  request at a time, about 300 ms apart, and retries on 429 and 5xx.
+- **Matching:** `findBangumiMatch` links only when the match is clear: a Chinese work (Bangumi's region tags, else a
+  Han name with no kana) whose name is exactly the page's Chinese name after `normName` (spaces, punctuation and
+  第二季 vs 2 ignored). If two subjects match, the year decides; if it still can't, nothing is linked.
+- **Storage:** a `BangumiInfo` snapshot on the page in `import_meta.local_shows` (poster, aliases, start date,
+  episodes, score, member count, studios, genres, format, summary). Visitors read only the snapshot, so a Bangumi
+  outage changes nothing on the site.
+- **When it runs:** when a page is made, the daily cron refreshes linked pages, and unlinked pages are retried once a
+  week. An admin can link, re-read or unlink in the page editor (`linkBangumi`). An unlinked page (`bangumi: null`)
+  is never re-linked automatically, and one subject can only be on one page.
+- **Precedence:** admin entries win. Bangumi fills blanks, and its portrait poster replaces a YouTube thumbnail
+  cover (the thumbnail becomes the banner). Its names go into search through `namesOf`.
+
+### What the new model changes
+
+Checked 11 Dec: a search for "完美世界" returns 13 subjects, one per season (第二季, 第三季…), each with `date`,
+`eps` and `platform`. `name_cn` is sometimes empty, so `name` (Chinese) stays the key.
+
+- **The snapshot becomes columns.** `seasons.bangumi_id` holds the link. Start date, planned episodes and the
+  poster move onto `seasons`/`shows`, and Bangumi's aliases go into `show_aliases` (kind `zh` or `other`). The
+  snapshot's other fields (score, members, studios, genres) stay as a cached JSON column on `seasons`, because we
+  only display them. `bangumi.ts` and its matching rules are reused as they are.
+- **Per season, not per page.** Today one Yunhai page links to one subject. Under the new model each season links
+  to its own subject (完美世界 第四季 → its own `bangumi_id`), which is how Bangumi lists them anyway.
+- **Wider use, same limits.** Besides Yunhai-only shows, Bangumi is asked about two more things:
+  - importer groups AniList can't match, before they become a page (replacing today's "Make Yunhai page" first step);
+  - air dates, for seasons AniList has no schedule for (section 7).
+- **Match to AniList:** a Bangumi season and an AniList entry are the same season if the native titles match
+  after `normName` **and** the start dates are within 14 days. Then the season gets both ids.
+- **Grouping:** a Bangumi season joins an existing show through the title root (`完美世界 第四季` → 完美世界),
+  queued for review like AniList groups.
+- **Etiquette (unchanged):** snapshots refreshed at most daily per subject, no bulk crawl, a few requests per run.
+- **What Bangumi doesn't give:** English titles. They come from AniList when matched, else from the official
   channel's own English upload title (the importer already reads it), else the admin.
 
 ## 6. YouTube
@@ -207,7 +232,9 @@ Each step is its own migration plus deploy, approved separately. Old tables and 
 1. **Create tables** (`shows`, `seasons`, `episodes`, `show_aliases`, `show_redirects`, `slug_redirects`,
    `episode_sources.episode_id`). This adds only, so nothing reads them yet. *Rollback:* drop the new tables and column.
 2. **Backfill (script, dry run first):** group the 535 AniList ids into shows (section 3), write proposals, review
-   them in a new admin screen, then write `shows`/`seasons`. Generate `episodes` from `episode_sources` +
+   them in a new admin screen, then write `shows`/`seasons`. Yunhai's own pages carry their Bangumi link over:
+   `bangumi.id` → `seasons.bangumi_id`, aliases → `show_aliases`, a `bangumi: null` (admin unlinked) is kept as
+   "don't auto-link". Generate `episodes` from `episode_sources` +
    AniList episode counts, set `episode_sources.episode_id`, import aliases. *Check:* every active
    `episode_sources` row has an `episode_id`; per-show episode counts match today's pages. *Rollback:* truncate the
    new tables.
@@ -221,7 +248,7 @@ Each step is its own migration plus deploy, approved separately. Old tables and 
 6. **Switch:** `/donghua/...` indexed; `/anime/*` → 301; sitemap, canonical URLs and JSON-LD on the new URLs;
    search on `show_aliases`. *Rollback:* revert the deploy (the 301s disappear and old pages come back).
 7. **Clean up, a few weeks later:** drop `episode_sources.media_id`/`episode` after the dual-write period, move
-   Yunhai's own pages out of `import_meta`. This is the only step that can't be undone by a deploy, so a database
+   Yunhai's own pages (with their Bangumi snapshots) out of `import_meta.local_shows`. This is the only step that can't be undone by a deploy, so a database
    backup is taken first.
 
 **What could break**
@@ -240,4 +267,6 @@ Each step is its own migration plus deploy, approved separately. Old tables and 
 1. URL prefix: `/donghua/<slug>` (proposed) or keep `/anime/<slug>`?
 2. Soul Land 1 and Soul Land 2: separate shows (proposed), or one show with two "parts"?
 3. AniList's split arcs (Soul Land's 31): arcs inside one season (proposed), or seasons of their own?
-4. Order of work: tables, backfill and admin review first (proposed), or Bangumi first to cover the 181 waiting uploads?
+4. Order of work: tables, backfill and admin review first (proposed), or Bangumi first? Bangumi linking already
+   exists for Yunhai's own pages (`0de03a1`). "Bangumi first" now means using it in the importer, to match the 181
+   uploads waiting in review before they become pages. That works on today's model, with no migration.
