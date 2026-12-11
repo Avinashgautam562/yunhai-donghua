@@ -281,3 +281,14 @@ errors, the read rules work for visitors, trigram search works, and the rollback
 
 On Supabase (`en_US.UTF-8`), trigrams work on Chinese: `show_trgm('完美世界')` gives 5, and
 `similarity('完美世界第四季','完美世界')` = 0.44. So the substring fallback in section 4 isn't needed.
+
+**Step 2 review rules, decided 11 Dec 2026** (reviewed on /admin/model, applied as general rules in `src/lib/model/propose.ts`):
+- A spin-off with a name of its own becomes its own show: 犬之茗 apart from 猫之茗, and 狂王 + 狂王2 apart from 西行纪.
+  A differently named season stays in when the Chinese names share the show's name, or its English/pinyin title starts with the show's.
+- 斗破苍穹三年之约 stays season 5: it has 13 episodes, a full season.
+- Arcs that exactly fill a gap in the numbering become those seasons (妖神记 影妖篇 and 黑狱篇 are seasons 3 and 4).
+  Otherwise the arcs stay and the gap is flagged (一念永恒, 凡人修仙传).
+- "Part 2" in AniList's English title is the second half of the season before (非人哉 2).
+  A guessed number must keep airing order, so 剑网3's 之长漂 is an arc.
+- 风起洛阳 keeps `/donghua/luoyang`: "Luoyang" is its official English title.
+- Prequels (前传), remakes (重制版), shorts (短片) and previews (前瞻) are specials. A final season (最终季) is a season.
