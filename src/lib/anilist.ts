@@ -225,7 +225,7 @@ export async function getMedia(id: number) {
     aired: { airingSchedules: { episode: number; airingAt: number }[] };
   }>(
     `query ($id: Int) {
-      aired: Page(perPage: 12) {
+      aired: Page(perPage: 50) {
         airingSchedules(mediaId: $id, notYetAired: false, sort: EPISODE_DESC) { episode airingAt }
       }
       Media(id: $id, type: ANIME) {

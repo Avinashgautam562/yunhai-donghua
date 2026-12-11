@@ -50,7 +50,10 @@ async function Detail({
   const m = view.media;
 
   const cover = m.coverImage.extraLarge || m.coverImage.large;
-  const episodes = view.recent;
+  // Sidebar: aired episodes from the plan (1 to the latest, none skipped; AniList's schedule can miss some),
+  // all of them for a short show, else the newest 12 with a link to the full list
+  const airedList = view.plan.list.filter((e) => e.status !== "upcoming");
+  const episodes = airedList.length <= 15 ? airedList : airedList.slice(0, 12);
   const videos = view.episodes;
   const plan = view.plan;
   const summary = [
@@ -338,14 +341,17 @@ async function Detail({
           <aside className="space-y-10">
             {episodes.length > 0 && (
               <section>
-                <SectionTitle glyph="集" title="Recent Episodes" />
+                <SectionTitle
+                  glyph="集"
+                  title={plan.aired > episodes.length ? "Latest Episodes" : "Episodes"}
+                />
                 <ul className="glass divide-y divide-white/[0.06] rounded-2xl px-4 py-1">
                   {episodes.map((e) => (
                     <li
                       key={e.episode}
                       className="flex items-center justify-between py-2.5 text-sm"
                     >
-                      {e.playable ? (
+                      {e.status === "available" ? (
                         <Link
                           href={`/anime/${m.id}/watch/${e.episode}`}
                           className="font-semibold text-jade hover:text-white"
@@ -361,11 +367,19 @@ async function Detail({
                         </span>
                       )}
                       <span className="text-xs text-mist/50">
-                        <LocalTime at={e.airingAt} withDay />
+                        {e.airingAt && <LocalTime at={e.airingAt} withDay />}
                       </span>
                     </li>
                   ))}
                 </ul>
+                {plan.aired > episodes.length && (
+                  <a
+                    href="#episodes"
+                    className="mt-2 block text-right text-xs font-semibold text-jade hover:text-white"
+                  >
+                    All {plan.aired} episodes ↑
+                  </a>
+                )}
               </section>
             )}
           </aside>

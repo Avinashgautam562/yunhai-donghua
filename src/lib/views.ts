@@ -249,25 +249,12 @@ export async function getShowView(id: number) {
   ]);
   if (!media || !listed(media, index)) return null;
   const now = Math.floor(Date.now() / 1000);
-  const settings = store.shows[id] ?? {};
-
-  const recent = settings.schedule
-    ? expandSchedule(
-        settings.schedule,
-        now - 12 * settings.schedule.intervalDays * DAY,
-        now,
-      ).reverse()
-    : media.recentEpisodes.map((e) => ({
-        episode: displayEpisode(store, id, e.episode),
-        airingAt: e.airingAt,
-      }));
 
   /** Episodes that can be watched on Yunhai, newest first. */
   const episodes = [...(index[id] ?? [])].sort((a, b) => b.episode - a.episode);
 
   return {
     media: withNext(media, store, now),
-    recent: recent.map((e) => ({ ...e, playable: has(index, id, e.episode) })),
     episodes,
     plan: planEpisodes(media, store, index, now),
   };

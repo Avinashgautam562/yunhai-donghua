@@ -13,7 +13,22 @@ const TITLE = {
   upcoming: "Upcoming",
 } as const;
 
-/** Every known episode of a show, marked available / aired but not here / upcoming. */
+const AIR_DATE = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "Asia/Shanghai",
+});
+
+/** Tooltip text: status, plus the China air date when AniList or the schedule knows it. */
+const tip = (e: EpisodePlan["list"][number]) =>
+  `Episode ${e.episode} · ${TITLE[e.status]}${
+    e.airingAt
+      ? ` · ${e.status === "upcoming" ? "airs" : "aired"} ${AIR_DATE.format(e.airingAt * 1000)} (China)`
+      : ""
+  }`;
+
+/** Every episode from 1 to the latest, marked available / aired but not here / upcoming; none is skipped. */
 export function EpisodeGrid({
   mediaId,
   plan,
@@ -41,15 +56,16 @@ export function EpisodeGrid({
               {e.status === "available" ? (
                 <Link
                   href={`/anime/${mediaId}/watch/${e.episode}`}
-                  title={`Episode ${e.episode} · ${TITLE.available}`}
+                  title={tip(e)}
                   className={`${cls} transition`}
                 >
                   ▶ {e.episode}
                 </Link>
               ) : (
                 <span
-                  title={`Episode ${e.episode} · ${TITLE[e.status]}`}
-                  aria-label={`Episode ${e.episode}, ${TITLE[e.status]}`}
+                  title={tip(e)}
+                  aria-label={tip(e)}
+                  aria-disabled="true"
                   className={cls}
                 >
                   {e.episode}
