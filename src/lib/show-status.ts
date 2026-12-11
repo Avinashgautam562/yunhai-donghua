@@ -2,6 +2,7 @@ import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { getSourceIndex, SOURCES_TAG } from "./sources";
 import { getLocalShows, isLocalId } from "./local-shows";
+import { stored, storedOnly } from "./anilist-store";
 
 /** Countries whose animation Yunhai lists (AniList countryOfOrigin). */
 const LISTED = new Set(["CN", "TW"]);
@@ -57,8 +58,26 @@ export async function getShowStatus(id: number): Promise<ShowStatus> {
   return { kind: "ok", episodes };
 }
 
-/** AniList's country of origin for an anime id: null when there's no such anime, "error" when AniList failed. */
+/**
+ * AniList's country of origin for an anime id: null when there's no such anime, "error" when AniList failed and no
+ * copy is stored. Uses a stored show page (or a stored answer to this question) before asking AniList.
+ */
 async function anilistCountry(id: number): Promise<string | null | "error"> {
+  const page = await storedOnly<{ countryOfOrigin?: string | null } | null>(`media:${id}`);
+  if (page === null) return null;
+  if (page && page.countryOfOrigin !== undefined) return page.countryOfOrigin ?? "";
+  try {
+    return await stored(`country:${id}`, async () => {
+      const c = await fetchCountry(id);
+      if (c === "error") throw new Error("AniList didn't answer");
+      return c;
+    });
+  } catch {
+    return "error";
+  }
+}
+
+async function fetchCountry(id: number): Promise<string | null | "error"> {
   try {
     const res = await fetch("https://graphql.anilist.co", {
       method: "POST",

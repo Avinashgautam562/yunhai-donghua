@@ -1,4 +1,5 @@
 import { cacheLife } from "next/cache";
+import { stored, storedBatch } from "./anilist-store";
 
 const ENDPOINT = "https://graphql.anilist.co";
 /** Ids above this are Yunhai's own show pages (see local-shows.ts); same value as LOCAL_BASE there. */
@@ -123,6 +124,10 @@ export async function gql<T>(
 export async function getHomeData() {
   "use cache";
   cacheLife("hours");
+  return stored("home", () => fetchHomeData());
+}
+
+async function fetchHomeData() {
 
   const base = `type: ANIME, countryOfOrigin: "CN", isAdult: false`;
   const lists = await gql<{
@@ -209,6 +214,10 @@ export async function getMedia(id: number) {
     return local ? toDetail(local) : null;
   }
 
+  return stored(`media:${id}`, () => fetchMedia(id));
+}
+
+async function fetchMedia(id: number) {
   const data = await gql<{
     Media: MediaDetail | null;
     aired: { airingSchedules: { episode: number; airingAt: number }[] };
@@ -404,9 +413,13 @@ export async function getMediaBatch(ids: number[]): Promise<Media[]> {
       .filter((s) => localIds.includes(s.id) && !s.movedTo)
       .map(toMedia);
   }
+  const remote = unique.length ? await storedBatch(unique, fetchMediaBatch) : [];
+  return [...remote, ...local];
+}
+
+async function fetchMediaBatch(ids: number[]): Promise<Media[]> {
   const chunks: number[][] = [];
-  for (let i = 0; i < unique.length; i += 50)
-    chunks.push(unique.slice(i, i + 50));
+  for (let i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50));
   const pages = await Promise.all(
     chunks.map((c) =>
       gql<{ Page: { media: Media[] } }>(
@@ -415,7 +428,7 @@ export async function getMediaBatch(ids: number[]): Promise<Media[]> {
       ),
     ),
   );
-  return [...pages.flatMap((p) => p.Page.media), ...local];
+  return pages.flatMap((p) => p.Page.media);
 }
 
 export type AvatarChoice = {

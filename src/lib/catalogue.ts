@@ -4,6 +4,7 @@ import { gql, type Media } from "./anilist";
 import { getLocalShows, isLocalId, namesOf, toMedia } from "./local-shows";
 import { initialsOf } from "./pinyin";
 import { getSourceIndex, SOURCES_TAG } from "./sources";
+import { stored } from "./anilist-store";
 
 /**
  * The shows that have episodes on Yunhai, with search keys, for instant suggestions and for search
@@ -35,15 +36,26 @@ export async function getCatalogue(): Promise<CatalogueShow[]> {
   cacheTag(SOURCES_TAG);
   cacheLife("hours");
   const all = Object.keys(await getSourceIndex()).map(Number);
+  // AniList's part comes from the stored copy when it's fresh, or when AniList refuses
   const ids = all.filter((id) => !isLocalId(id));
-  // Yunhai's own pages, with their extra names
+  const fetched = await stored(`catalogue`, () => fetchCatalogue(ids));
+  // pages added since that copy was made: ask AniList for just those (best effort)
+  const known = new Set(fetched.map((m) => m.id));
+  const missing = ids.filter((id) => !known.has(id));
+  if (missing.length) fetched.push(...(await fetchCatalogue(missing).catch(() => [])));
   const local: CatalogueShow[] = (await getLocalShows())
     .filter((s) => !s.movedTo && all.includes(s.id))
     .map((s) => ({ ...toMedia(s), synonyms: namesOf(s) }));
+  // a stored copy may predate the newest pages or still list removed ones: keep pages that have videos now
+  const playable = new Set(all);
+  return [...local, ...fetched.filter((m) => playable.has(m.id))];
+}
+
+async function fetchCatalogue(ids: number[]): Promise<CatalogueShow[]> {
   const chunks: number[][] = [];
   for (let i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50));
   // one request at a time: all at once trips AniList's rate limit
-  const out: CatalogueShow[] = [...local];
+  const out: CatalogueShow[] = [];
   for (const c of chunks) {
     const page = await gql<{ Page: { media: Omit<CatalogueShow, "description">[] } }>(
       `query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ANIME) { ${FIELDS} } } }`,
