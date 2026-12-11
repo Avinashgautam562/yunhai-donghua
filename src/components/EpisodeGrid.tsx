@@ -47,6 +47,7 @@ const rangeOf = (episode: number) => Math.floor((Math.max(1, episode) - 1) / RAN
  */
 export function EpisodeGrid({
   mediaId,
+  watchBase,
   title,
   fallbackImage,
   list,
@@ -54,6 +55,8 @@ export function EpisodeGrid({
   counts,
 }: {
   mediaId: number;
+  /** Where episode links point; default "/anime/<mediaId>/watch". */
+  watchBase?: string;
   title: string;
   fallbackImage: string | null;
   /** Newest first. */
@@ -105,7 +108,7 @@ export function EpisodeGrid({
             return (
               <Link
                 key={v.episode}
-                href={`/anime/${mediaId}/watch/${v.episode}`}
+                href={`${watchBase ?? `/anime/${mediaId}/watch`}/${v.episode}`}
                 className="group glass overflow-hidden rounded-xl"
               >
                 <div className="relative aspect-video">
@@ -157,7 +160,7 @@ export function EpisodeGrid({
                 <li key={e.episode}>
                   {e.status === "available" ? (
                     <Link
-                      href={`/anime/${mediaId}/watch/${e.episode}`}
+                      href={`${watchBase ?? `/anime/${mediaId}/watch`}/${e.episode}`}
                       title={tip(e)}
                       className={`${cls} transition`}
                     >
