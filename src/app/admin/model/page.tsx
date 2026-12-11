@@ -5,6 +5,8 @@ import { buildProposal, type ProposedShow } from "@/lib/model/propose";
 import { Cover, Panel, Pill, Stat } from "../ui";
 
 export const metadata = { title: "Shows & seasons · Admin", robots: { index: false } };
+/** The first build walks AniList slowly on purpose (about a minute, longer when AniList is busy); cached for an hour after. */
+export const maxDuration = 300;
 
 /**
  * Data model step 2: review the proposed shows and seasons. READ-ONLY: nothing is saved from here yet.

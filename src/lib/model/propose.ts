@@ -99,6 +99,29 @@ const FIELDS = `
   relations { edges { relationType node { id type countryOfOrigin } } }
 `;
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let lastCall = 0;
+
+/**
+ * One batch, one request at a time and at most one every 2.5 s: AniList allows about 30 a minute and the live site
+ * shares that. When AniList stays busy, wait 20 s and try again (3 times) rather than fail the whole walk.
+ */
+async function paced(ids: number[]): Promise<{ Page: { media: Entry[] } }> {
+  for (let attempt = 0; ; attempt++) {
+    await sleep(Math.max(0, lastCall + 2500 - Date.now()));
+    lastCall = Date.now();
+    try {
+      return await gql<{ Page: { media: Entry[] } }>(
+        `query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ANIME) { ${FIELDS} } } }`,
+        { ids },
+      );
+    } catch (e) {
+      if (attempt >= 2) throw e;
+      await sleep(20_000);
+    }
+  }
+}
+
 /** Every AniList entry reachable from the given ids through grouping links (Chinese entries only). Cached. */
 async function readGraph(start: number[]): Promise<Entry[]> {
   "use cache";
@@ -109,11 +132,7 @@ async function readGraph(start: number[]): Promise<Entry[]> {
   while (queue.length && seen.size < MAX_ENTRIES) {
     const batch = queue.slice(0, 50);
     queue = queue.slice(50);
-    // one request at a time: AniList allows about 30 a minute
-    const page = await gql<{ Page: { media: Entry[] } }>(
-      `query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ANIME) { ${FIELDS} } } }`,
-      { ids: batch },
-    );
+    const page = await paced(batch);
     for (const e of page.Page.media) {
       if (!LISTED.has(e.countryOfOrigin ?? "")) continue;
       seen.set(e.id, e);
