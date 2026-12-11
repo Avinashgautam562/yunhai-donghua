@@ -270,5 +270,14 @@ Each step is its own migration plus deploy, approved separately. Old tables and 
 4. Order of work: **tables, backfill and admin review first**; Bangumi in the importer after that.
 
 Step 1 is `supabase/migrations/0007_shows_seasons.sql`. It was tested on a local Postgres 16: it runs twice without
-errors, the read rules work for visitors, trigram search works (including on Chinese under `C.UTF-8`), and the
-rollback in its header leaves `episode_sources` as before.
+errors, the read rules work for visitors, trigram search works, and the rollback in its header leaves
+`episode_sources` as before.
+
+**Step 1 done, 11 Dec 2026:** 0007 was run on Supabase. Checked through the REST API:
+- Visitors can read `shows`, `seasons`, `episodes` and `show_aliases`, get a 401 on the three server-only tables,
+  and can't write.
+- The server key reaches all seven tables.
+- `episode_sources.episode_id` exists and is empty.
+
+On Supabase (`en_US.UTF-8`), trigrams work on Chinese: `show_trgm('完美世界')` gives 5, and
+`similarity('完美世界第四季','完美世界')` = 0.44. So the substring fallback in section 4 isn't needed.
