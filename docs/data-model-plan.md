@@ -262,11 +262,13 @@ Each step is its own migration plus deploy, approved separately. Old tables and 
 - *Free plan limits:* the new tables add an estimated ~15k episode rows and a few thousand aliases, well within
   Supabase Free.
 
-## Decisions for you
+## Decisions (approved 11 Dec 2026)
 
-1. URL prefix: `/donghua/<slug>` (proposed) or keep `/anime/<slug>`?
-2. Soul Land 1 and Soul Land 2: separate shows (proposed), or one show with two "parts"?
-3. AniList's split arcs (Soul Land's 31): arcs inside one season (proposed), or seasons of their own?
-4. Order of work: tables, backfill and admin review first (proposed), or Bangumi first? Bangumi linking already
-   exists for Yunhai's own pages (`0de03a1`). "Bangumi first" now means using it in the importer, to match the 181
-   uploads waiting in review before they become pages. That works on today's model, with no migration.
+1. URL prefix: **`/donghua/<slug>`**.
+2. Soul Land 1 and Soul Land 2: **separate shows**.
+3. AniList's split arcs (Soul Land's 31): **arcs inside one season**.
+4. Order of work: **tables, backfill and admin review first**; Bangumi in the importer after that.
+
+Step 1 is `supabase/migrations/0007_shows_seasons.sql`. It was tested on a local Postgres 16: it runs twice without
+errors, the read rules work for visitors, trigram search works (including on Chinese under `C.UTF-8`), and the
+rollback in its header leaves `episode_sources` as before.
