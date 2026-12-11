@@ -1,0 +1,463 @@
+import "server-only";
+import { cacheLife, cacheTag } from "next/cache";
+import { gql } from "../anilist";
+import { englishSeason, normName } from "../importer/parse";
+import { getLocalShows } from "../local-shows";
+import { initialsOf } from "../pinyin";
+import { getSourceIndex, SOURCES_TAG } from "../sources";
+
+/**
+ * Step 2 of docs/data-model-plan.md: a PROPOSAL of shows and seasons for everything with videos on Yunhai.
+ * Read-only: nothing here writes. The admin reviews it at /admin/model before anything is saved.
+ *
+ * 1. Walk AniList's PREQUEL / SEQUEL / PARENT links from every AniList id with videos (Chinese entries only).
+ * 2. Connected entries are one show. The only split: "name + number + new subtitle" when the bare name is in
+ *    the franchise too (斗罗大陆2绝世唐门 is its own show). "牧神记2" / "不良人Ⅵ" are seasons 2 and 6;
+ *    "斗罗大陆 阿银复活" is an arc. Any other differently named entry stays in, flagged for review.
+ * 3. Seasons in start-date order, each with a kind (season / arc / film / special / recap).
+ * Yunhai's own pages (no AniList entry) become one-season shows.
+ */
+
+export type SeasonKind = "season" | "arc" | "film" | "special" | "recap";
+
+export type ProposedSeason = {
+  anilistId: number | null;
+  /** Yunhai's own page id (9000001+), for shows AniList doesn't list. */
+  localId: number | null;
+  bangumiId: number | null;
+  kind: SeasonKind;
+  number: number | null;
+  sortOrder: number;
+  title: string;
+  native: string | null;
+  format: string | null;
+  status: string | null;
+  startsOn: string | null;
+  episodeCount: number | null;
+  /** Episodes with videos on Yunhai. */
+  videos: number;
+};
+
+export type ProposedShow = {
+  /** Stable key for review edits: the smallest AniList id (or local id) in the group. */
+  key: string;
+  slug: string;
+  titleEn: string | null;
+  titleZh: string;
+  titlePinyin: string | null;
+  status: "airing" | "finished" | "upcoming" | "hiatus";
+  posterUrl: string | null;
+  bannerUrl: string | null;
+  synopsis: string | null;
+  seasons: ProposedSeason[];
+  aliases: { alias: string; kind: "en" | "zh" | "pinyin" | "romaji" | "abbr" | "other" }[];
+  /** Why this group deserves a look in review. */
+  flags: string[];
+};
+
+export type Proposal = {
+  builtAt: string;
+  shows: ProposedShow[];
+  stats: {
+    anilistIdsWithVideos: number;
+    localPages: number;
+    entriesRead: number;
+    shows: number;
+    seasons: number;
+    flagged: number;
+  };
+};
+
+type Entry = {
+  id: number;
+  countryOfOrigin: string | null;
+  format: string | null;
+  status: string | null;
+  episodes: number | null;
+  startDate: { year: number | null; month: number | null; day: number | null };
+  title: { romaji: string | null; english: string | null; native: string | null };
+  synonyms: string[];
+  coverImage: { extraLarge: string | null; large: string | null };
+  bannerImage: string | null;
+  description: string | null;
+  relations: { edges: { relationType: string; node: { id: number; type: string; countryOfOrigin: string | null } }[] };
+};
+
+const GROUPING = new Set(["PREQUEL", "SEQUEL", "PARENT"]);
+const LISTED = new Set(["CN", "TW"]);
+/** Safety cap on the walk: a franchise can link to hundreds of entries. */
+const MAX_ENTRIES = 2500;
+
+const FIELDS = `
+  id countryOfOrigin format status episodes
+  startDate { year month day }
+  title { romaji english native }
+  synonyms
+  coverImage { extraLarge large }
+  bannerImage
+  description(asHtml: false)
+  relations { edges { relationType node { id type countryOfOrigin } } }
+`;
+
+/** Every AniList entry reachable from the given ids through grouping links (Chinese entries only). Cached. */
+async function readGraph(start: number[]): Promise<Entry[]> {
+  "use cache";
+  cacheTag(SOURCES_TAG);
+  cacheLife("hours");
+  const seen = new Map<number, Entry>();
+  let queue = [...new Set(start)];
+  while (queue.length && seen.size < MAX_ENTRIES) {
+    const batch = queue.slice(0, 50);
+    queue = queue.slice(50);
+    // one request at a time: AniList allows about 30 a minute
+    const page = await gql<{ Page: { media: Entry[] } }>(
+      `query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ANIME) { ${FIELDS} } } }`,
+      { ids: batch },
+    );
+    for (const e of page.Page.media) {
+      if (!LISTED.has(e.countryOfOrigin ?? "")) continue;
+      seen.set(e.id, e);
+      for (const r of e.relations.edges) {
+        const n = r.node;
+        if (
+          GROUPING.has(r.relationType) &&
+          n.type === "ANIME" &&
+          LISTED.has(n.countryOfOrigin ?? "") &&
+          !seen.has(n.id) &&
+          !queue.includes(n.id) &&
+          !batch.includes(n.id)
+        )
+          queue.push(n.id);
+      }
+    }
+  }
+  return [...seen.values()];
+}
+
+// ── names ──
+
+const SEASON_MARK =
+  /\s*(第[一二三四五六七八九十百\d]{1,3}[季部]|[第]?[一二三四五六七八九十\d]{1,3}季|年番|剧场版|劇場版|特别篇|特別篇|番外篇?|精编版|總集篇|总集篇|动态漫)\s*/g;
+
+/**
+ * The show's name without season or arc wording: "斗罗大陆 阿银复活" → 斗罗大陆, "完美世界 第四季" → 完美世界,
+ * "仙逆 剧场版 神临之战" → 仙逆. A digit glued to the name stays ("斗罗大陆2"): that's a different story.
+ */
+export function titleRoot(native: string): string {
+  const s = native.normalize("NFKC").replace(SEASON_MARK, " ").trim();
+  const head = s.split(/[\s:：·・|｜—–\-_(（【「《]/)[0].trim();
+  return head || s;
+}
+
+/** Text after the root, ignoring season wording: the arc or film subtitle. */
+const subtitleOf = (native: string) =>
+  native
+    .normalize("NFKC")
+    .replace(SEASON_MARK, " ")
+    .trim()
+    .slice(titleRoot(native).length)
+    .replace(/^[\s:：·・|｜—–\-_]+/, "")
+    .trim();
+
+const ROMAN: Record<string, number> = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 };
+
+/** A number glued to the end of the name: "牧神记2" → 2, "画江湖之不良人Ⅵ" → 6 (NFKC makes Ⅵ "VI"). */
+function gluedNumber(root: string): { base: string; n: number } | null {
+  const m = root.normalize("NFKC").match(/^(.*\p{Script=Han})\s*(\d{1,2}|[IVX]{1,4})$/u);
+  if (!m) return null;
+  const n = /^\d+$/.test(m[2]) ? Number(m[2]) : ROMAN[m[2].toLowerCase()];
+  return n && n > 1 ? { base: m[1], n } : null;
+}
+
+/** "斗罗大陆2绝世唐门" → base 斗罗大陆: a numbered sequel with a new subtitle, a show of its own. */
+function sequelBase(root: string): string | null {
+  const m = root.normalize("NFKC").match(/^(.*\p{Script=Han})\s*(\d{1,2}|[IVX]{1,4})\s*(\p{Script=Han}.+)$/u);
+  return m ? m[1] : null;
+}
+
+function nativeMarker(n: string): number | null {
+  const m = n.match(/第([一二三四五六七八九十\d]{1,3})[季部]/);
+  if (!m) return null;
+  const CN: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  return /^\d+$/.test(m[1]) ? Number(m[1]) : (CN[m[1]] ?? null);
+}
+
+/** "苍兰诀 下部": the second half of a season, not a new one. */
+const HALF = /上部|下部|上半|下半|上卷|下卷|中章/;
+
+/** The season number an entry names itself. `root` is the show's name: "剑网3" is a name, "牧神记2" is season 2. */
+function seasonMarker(e: Entry, root: string): number | null {
+  const n = e.title.native ?? "";
+  const glued = gluedNumber(titleRoot(n));
+  if (glued) return normName(glued.base) === normName(root) ? glued.n : null;
+  // "年番2" is the second YEAR of yearly episodes, not season 2; a half's English "Season 2" is wrong too
+  if (/年番/.test(n) || HALF.test(n)) return n.match(/第([一二三四五六七八九十\d]{1,3})[季部]/) ? nativeMarker(n) : null;
+  const own = nativeMarker(n);
+  if (own) return own;
+  const en = e.title.english ?? e.title.romaji ?? "";
+  const s = englishSeason(en);
+  return s.season > 1 ? s.season : null;
+}
+
+const slugify = (s: string) =>
+  s
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 70)
+    .replace(/-+$/g, "");
+
+const isoDate = (d: Entry["startDate"]) =>
+  d.year ? `${d.year}-${String(d.month ?? 1).padStart(2, "0")}-${String(d.day ?? 1).padStart(2, "0")}` : null;
+
+function kindOf(e: Entry, hasBareRoot: boolean, root: string): SeasonKind {
+  const n = e.title.native ?? "";
+  if (e.format === "MOVIE" || /剧场版|劇場版/.test(n)) return "film";
+  if (/精编|总集|總集/.test(n)) return "recap";
+  if (["SPECIAL", "OVA", "MUSIC"].includes(e.format ?? "") || /番外|特别篇|特別篇|小剧场/.test(n)) return "special";
+  // AniList splits some long shows into arcs ("斗罗大陆 阿银复活"): a subtitle, no season number, and the bare
+  // show exists in the group
+  if (hasBareRoot && titleRoot(n) === root && /\D/.test(subtitleOf(n)) && seasonMarker(e, root) == null) return "arc";
+  // "时光代理人英都篇": a named part ending in 篇 between seasons
+  if (titleRoot(n) !== root && !gluedNumber(titleRoot(n)) && /篇$/.test(titleRoot(n))) return "arc";
+  return "season";
+}
+
+// ── the proposal ──
+
+export async function buildProposal(): Promise<Proposal> {
+  const index = await getSourceIndex();
+  const localPages = (await getLocalShows()).filter((s) => !s.movedTo && index[s.id]?.length);
+  const withVideos = Object.keys(index)
+    .map(Number)
+    .filter((id) => id < 9_000_000);
+  const entries = await readGraph(withVideos);
+  const byId = new Map(entries.map((e) => [e.id, e]));
+
+  // connected groups (union-find over grouping links inside the graph)
+  const parent = new Map<number, number>(entries.map((e) => [e.id, e.id]));
+  const find = (x: number): number => {
+    while (parent.get(x) !== x) {
+      parent.set(x, parent.get(parent.get(x)!)!);
+      x = parent.get(x)!;
+    }
+    return x;
+  };
+  for (const e of entries)
+    for (const r of e.relations.edges)
+      if (GROUPING.has(r.relationType) && byId.has(r.node.id)) parent.set(find(e.id), find(r.node.id));
+  const groups = new Map<number, Entry[]>();
+  for (const e of entries) groups.set(find(e.id), [...(groups.get(find(e.id)) ?? []), e]);
+
+  const shows: ProposedShow[] = [];
+  for (const group of groups.values()) {
+    // only franchises with something on Yunhai
+    if (!group.some((e) => index[e.id]?.length)) continue;
+    const rootOf = (e: Entry) => normName(titleRoot(e.title.native ?? e.title.romaji ?? String(e.id)));
+    const allRoots = new Set(group.map(rootOf));
+    const parts = new Map<string, Entry[]>();
+    for (const e of group) {
+      const base = sequelBase(rootOf(e));
+      const key = base && allRoots.has(normName(base)) ? rootOf(e) : "";
+      parts.set(key, [...(parts.get(key) ?? []), e]);
+    }
+    for (const part of parts.values()) {
+      // a split-off sequel with nothing on Yunhai is left out (it can come later)
+      if (!part.some((e) => index[e.id]?.length)) continue;
+      const show = proposeShow(part, index);
+      if (parts.size > 1) show.flags.push(`Numbered sequel split into its own show (${parts.size} shows from one franchise)`);
+      shows.push(show);
+    }
+  }
+  for (const l of localPages) shows.push(proposeLocal(l, index));
+
+  // unique slugs: add the start year, then the key
+  const used = new Set<string>();
+  for (const s of shows.sort((a, b) => (b.seasons[0]?.videos ?? 0) - (a.seasons[0]?.videos ?? 0))) {
+    let slug = s.slug || "show";
+    if (used.has(slug)) {
+      const year = s.seasons.find((x) => x.startsOn)?.startsOn?.slice(0, 4);
+      slug = year && !used.has(`${slug}-${year}`) ? `${slug}-${year}` : `${slug}-${s.key}`;
+      s.flags.push("Slug clash: year or id added");
+    }
+    used.add(slug);
+    s.slug = slug;
+  }
+  shows.sort((a, b) => a.slug.localeCompare(b.slug));
+
+  return {
+    builtAt: new Date().toISOString(),
+    shows,
+    stats: {
+      anilistIdsWithVideos: withVideos.length,
+      localPages: localPages.length,
+      entriesRead: entries.length,
+      shows: shows.length,
+      seasons: shows.reduce((n, s) => n + s.seasons.length, 0),
+      flagged: shows.filter((s) => s.flags.length).length,
+    },
+  };
+}
+
+function proposeShow(part: Entry[], index: Record<number, { episode: number }[]>): ProposedShow {
+  const flags: string[] = [];
+  const sorted = [...part].sort(
+    (a, b) => (isoDate(a.startDate) ?? "9999").localeCompare(isoDate(b.startDate) ?? "9999") || a.id - b.id,
+  );
+  const root = titleRoot(sorted[0].title.native ?? sorted[0].title.romaji ?? "");
+  const odd = sorted.filter((e) => {
+    const r = titleRoot(e.title.native ?? "");
+    return normName(r) !== normName(root) && normName(gluedNumber(r)?.base ?? "") !== normName(root);
+  });
+  if (odd.length) flags.push(`Differently named entries kept in: ${odd.map((e) => e.title.native).join(", ")}`);
+  const hasBareRoot = sorted.some(
+    (e) => ["TV", "ONA", "TV_SHORT"].includes(e.format ?? "") && !subtitleOf(e.title.native ?? "") && seasonMarker(e, root) == null,
+  );
+
+  // seasons get numbers: their own marker first (two parts of one season share it), then the free numbers in order
+  const kinds = sorted.map((e) => kindOf(e, hasBareRoot, root));
+  const own = sorted.map((e, i) => (kinds[i] === "season" ? seasonMarker(e, root) : null));
+  const taken = new Set(own.filter((n): n is number => n != null));
+  for (const n of taken) if (own.filter((x) => x === n).length > 1) flags.push(`Season ${n} is in more than one part`);
+  let next = 1;
+  let last: number | null = null;
+  const numbers = own.map((n, i) => {
+    if (kinds[i] !== "season") return null;
+    if (n == null && last != null && HALF.test(sorted[i].title.native ?? "")) n = last; // a half: same season
+    if (n == null) {
+      while (taken.has(next)) next++;
+      taken.add(next);
+      n = next;
+    }
+    last = n;
+    return n;
+  });
+  const seasons: ProposedSeason[] = sorted.map((e, i) => {
+    const kind = kinds[i];
+    const number = numbers[i];
+    return {
+      anilistId: e.id,
+      localId: null,
+      bangumiId: null,
+      kind,
+      number,
+      sortOrder: i + 1,
+      title: e.title.english ?? e.title.romaji ?? e.title.native ?? `#${e.id}`,
+      native: e.title.native,
+      format: e.format,
+      status: e.status,
+      startsOn: isoDate(e.startDate),
+      episodeCount: e.episodes,
+      videos: index[e.id]?.length ?? 0,
+    };
+  });
+
+  const main = sorted.find((_, i) => seasons[i].kind === "season") ?? sorted[0];
+  const english = main.title.english ? englishSeason(main.title.english).base : null;
+  const pinyin = main.title.romaji ? englishSeason(main.title.romaji).base : null;
+  if (!english) flags.push("No English title: slug from pinyin");
+  if (seasons.some((s) => s.kind === "arc")) flags.push(`${seasons.filter((s) => s.kind === "arc").length} arcs`);
+  const guessed = sorted.filter((e, i) => seasons[i].kind === "season" && seasons[i].number! > 1 && seasonMarker(e, root) == null);
+  if (guessed.length) flags.push("Season numbers guessed from order");
+
+  const statuses = part.map((e) => e.status);
+  const status = statuses.includes("RELEASING")
+    ? "airing"
+    : statuses.includes("HIATUS")
+      ? "hiatus"
+      : statuses.every((s) => s === "NOT_YET_RELEASED")
+        ? "upcoming"
+        : "finished";
+  const latestWithBanner = [...sorted].reverse().find((e) => e.bannerImage);
+
+  return {
+    key: String(Math.min(...part.map((e) => e.id))),
+    slug: slugify(english ?? pinyin ?? "") || `show-${main.id}`,
+    titleEn: english,
+    titleZh: root || main.title.native || main.title.romaji || `#${main.id}`,
+    titlePinyin: pinyin,
+    status,
+    posterUrl: main.coverImage.extraLarge ?? main.coverImage.large,
+    bannerUrl: latestWithBanner?.bannerImage ?? null,
+    synopsis: main.description,
+    seasons,
+    aliases: aliasesOf(part, root),
+    flags,
+  };
+}
+
+function aliasesOf(part: Entry[], root: string): ProposedShow["aliases"] {
+  const out: ProposedShow["aliases"] = [];
+  const seen = new Set<string>();
+  const add = (alias: string | null | undefined, kind: ProposedShow["aliases"][number]["kind"]) => {
+    const a = alias?.trim();
+    if (!a || a.length > 300) return;
+    const k = normName(a);
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    out.push({ alias: a, kind });
+  };
+  add(root, "zh");
+  for (const e of part) {
+    add(e.title.english, "en");
+    add(e.title.native, "zh");
+    add(e.title.romaji, "pinyin");
+    for (const s of e.synonyms) add(s, /\p{Script=Han}/u.test(s) ? "zh" : "other");
+  }
+  for (const e of part) for (const i of initialsOf(e.title.romaji ?? "")) if (i.length >= 3) add(i, "abbr");
+  return out;
+}
+
+function proposeLocal(
+  l: Awaited<ReturnType<typeof getLocalShows>>[number],
+  index: Record<number, { episode: number }[]>,
+): ProposedShow {
+  const b = l.bangumi ?? null;
+  const english = l.title && !/\p{Script=Han}/u.test(l.title) ? l.title : null;
+  const aliases: ProposedShow["aliases"] = [];
+  const seen = new Set<string>();
+  for (const [alias, kind] of [
+    [l.native, "zh"],
+    [english, "en"],
+    ...l.synonyms.map((s) => [s, /\p{Script=Han}/u.test(s) ? "zh" : "other"]),
+    ...(b ? [[b.name, "zh"], ...b.aliases.map((a) => [a, "zh"])] : []),
+  ] as [string | null, ProposedShow["aliases"][number]["kind"]][]) {
+    const k = alias ? normName(alias) : "";
+    if (!alias || !k || seen.has(k)) continue;
+    seen.add(k);
+    aliases.push({ alias, kind });
+  }
+  return {
+    key: String(l.id),
+    slug: slugify(english ?? "") || `show-${l.id}`,
+    titleEn: english,
+    titleZh: l.native || l.name,
+    titlePinyin: null,
+    status: l.status === "RELEASING" ? "airing" : "finished",
+    posterUrl: b?.cover ?? l.cover,
+    bannerUrl: b?.cover && l.cover ? l.cover : null,
+    synopsis: l.description || b?.summary || null,
+    seasons: [
+      {
+        anilistId: null,
+        localId: l.id,
+        bangumiId: b?.id ?? null,
+        kind: "season",
+        number: 1,
+        sortOrder: 1,
+        title: l.title,
+        native: l.native,
+        format: b?.format ?? "ONA",
+        status: l.status,
+        startsOn: b?.startDate.year ? `${b.startDate.year}-${String(b.startDate.month ?? 1).padStart(2, "0")}-${String(b.startDate.day ?? 1).padStart(2, "0")}` : l.year ? `${l.year}-01-01` : null,
+        episodeCount: l.episodes ?? b?.episodes ?? null,
+        videos: index[l.id]?.length ?? 0,
+      },
+    ],
+    aliases,
+    flags: ["Yunhai's own page (not on AniList)", ...(english ? [] : ["No English title: slug from id"])],
+  };
+}
