@@ -56,7 +56,9 @@ export type MediaDetail = Media & {
       };
     }[];
   };
-  recommendations: { nodes: { mediaRecommendation: Media | null }[] };
+  recommendations: {
+    nodes: { mediaRecommendation: (Media & { countryOfOrigin?: string | null }) | null }[];
+  };
 };
 
 const MEDIA_FIELDS = `
@@ -237,8 +239,8 @@ export async function getMedia(id: number) {
         characters(sort: [ROLE, FAVOURITES_DESC], perPage: 8) {
           edges { role node { id name { full native } image { large } } }
         }
-        recommendations(sort: RATING_DESC, perPage: 6) {
-          nodes { mediaRecommendation { ${MEDIA_FIELDS} } }
+        recommendations(sort: RATING_DESC, perPage: 12) {
+          nodes { mediaRecommendation { ${MEDIA_FIELDS} countryOfOrigin } }
         }
       }
     }`,

@@ -64,9 +64,12 @@ async function Detail({
   ]
     .filter(Boolean)
     .join(" · ");
+  // AniList's recommendations mix in Japanese anime: keep Chinese (and Taiwanese) animation only
   const recs = m.recommendations.nodes
     .map((n) => n.mediaRecommendation)
-    .filter((r) => r !== null);
+    .filter((r) => r !== null)
+    .filter((r) => r.countryOfOrigin === "CN" || r.countryOfOrigin === "TW")
+    .slice(0, 6);
   const facts: [string, string | number | null | undefined][] = [
     ["Format", formatOf(m.format)],
     ["Status", statusOf(m.status)],
