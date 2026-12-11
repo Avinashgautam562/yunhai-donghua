@@ -12,10 +12,13 @@ const RANK_COLORS = [
   "bg-[#c98a5a] text-ink",
 ];
 
+/** AniList's rankings, with the shows that play on Yunhai moved to the top (the server orders them). */
 export function Rankings({
   tabs,
+  onYunhai,
 }: {
   tabs: { label: string; items: Media[] }[];
+  onYunhai: number[];
 }) {
   const [active, setActive] = useState(0);
   const items = tabs[active].items;
@@ -66,6 +69,9 @@ export function Rankings({
                   {titleOf(m)}
                 </p>
                 <p className="mt-0.5 text-[11px] text-mist/50">
+                  {onYunhai.includes(m.id) && (
+                    <span className="font-semibold text-jade">▶ On Yunhai · </span>
+                  )}
                   <span className="text-gold">★ {score(m.averageScore)}</span> ·{" "}
                   {m.genres.slice(0, 2).join(", ")}
                 </p>

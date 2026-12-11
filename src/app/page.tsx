@@ -96,7 +96,7 @@ export default async function Home() {
             <SectionTitle
               glyph="热"
               title="Trending Now"
-              sub="What everyone is watching"
+              sub="Trending on AniList · ▶ plays on Yunhai"
             />
             <div className="scrollbar-none -mx-3 flex snap-x gap-4 overflow-x-auto px-3 pb-2">
               {data.trending.map((m) => (
@@ -104,7 +104,19 @@ export default async function Home() {
                   key={m.id}
                   className="w-[150px] shrink-0 snap-start sm:w-[170px]"
                 >
-                  <PosterCard media={m} caption={statusOf(m.status)} />
+                  <PosterCard
+                    media={m}
+                    caption={
+                      data.onYunhai.includes(m.id) ? (
+                        <>
+                          <span className="font-semibold text-jade">▶ On Yunhai</span> ·{" "}
+                          {statusOf(m.status)}
+                        </>
+                      ) : (
+                        statusOf(m.status)
+                      )
+                    }
+                  />
                 </div>
               ))}
             </div>
@@ -113,8 +125,14 @@ export default async function Home() {
 
         <aside className="space-y-10">
           <section>
-            <SectionTitle id="rankings" glyph="榜" title="Rankings" />
+            <SectionTitle
+              id="rankings"
+              glyph="榜"
+              title="Rankings"
+              sub="From AniList · ▶ plays on Yunhai"
+            />
             <Rankings
+              onYunhai={data.onYunhai}
               tabs={[
                 { label: "Trending", items: data.trending },
                 { label: "Top rated", items: data.topRated },

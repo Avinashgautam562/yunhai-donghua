@@ -115,8 +115,21 @@ export async function getHomeView() {
     )
     .slice(0, 16);
 
+  // AniList orders these lists; shows that play on Yunhai go first, keeping AniList's order within each group
+  const playableFirst = <T extends Media>(list: T[]) => [
+    ...list.filter((m) => index[m.id]?.length),
+    ...list.filter((m) => !index[m.id]?.length),
+  ];
+
   return {
     ...home,
+    trending: playableFirst(home.trending),
+    topRated: playableFirst(home.topRated),
+    allTime: playableFirst(home.allTime),
+    /** Shows with at least one episode on Yunhai, among the homepage lists. */
+    onYunhai: [...home.trending, ...home.topRated, ...home.allTime]
+      .filter((m) => index[m.id]?.length)
+      .map((m) => m.id),
     hero: home.hero.map((m) => ({
       ...withNext(m, store, now),
       // newest episode that plays on Yunhai, if any
