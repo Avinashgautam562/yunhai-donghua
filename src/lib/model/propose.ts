@@ -214,14 +214,22 @@ function nativeMarker(n: string): number | null {
 const HALF = /上部|下部|上半|下半|上卷|下卷|中章|\s[上下]$/;
 
 /** The season number an entry names itself. `root` is the show's name: "剑网3" is a name, "牧神记2" is season 2. */
+/** The second (or third) half of a season: "苍兰诀 下部", or "非人哉 2" that AniList calls "Fei Ren Zai Part 2". */
+const isHalf = (e: Entry) =>
+  HALF.test(e.title.native ?? "") ||
+  (!nativeMarker(e.title.native ?? "") && /\bpart\s*(2|3|two|three|ii|iii)\b/i.test(`${e.title.english} ${e.title.romaji}`));
+
 function seasonMarker(e: Entry, root: string): number | null {
   const n = e.title.native ?? "";
   const glued = gluedNumber(titleRoot(n));
-  if (glued) return normName(glued.base) === normName(root) ? glued.n : null;
+  // "牧神记2" is season 2; in "剑网3…" the 3 is the name, so look further
+  if (glued && normName(glued.base) === normName(root)) return glued.n;
   // "年番2" is the second YEAR of yearly episodes, not season 2; a half's English "Season 2" is wrong too
-  if (/年番/.test(n) || HALF.test(n)) return n.match(/第([一二三四五六七八九十\d]{1,3})[季部]/) ? nativeMarker(n) : null;
+  if (/年番/.test(n) || isHalf(e)) return nativeMarker(n);
   const own = nativeMarker(n);
   if (own) return own;
+  // "剑网3": the number is part of the name, so an English "3" means nothing
+  if (/\d$/.test(titleRoot(n))) return null;
   const en = e.title.english ?? e.title.romaji ?? "";
   const s = englishSeason(en);
   return s.season > 1 ? s.season : null;
@@ -241,13 +249,47 @@ const slugify = (s: string) =>
 const isoDate = (d: Entry["startDate"]) =>
   d.year ? `${d.year}-${String(d.month ?? 1).padStart(2, "0")}-${String(d.day ?? 1).padStart(2, "0")}` : null;
 
-function kindOf(e: Entry, hasBareRoot: boolean, root: string): SeasonKind {
+/** Films, recaps and specials: they sit beside the seasons and never decide how a franchise is split. */
+function sideKind(e: Entry): SeasonKind | null {
   const n = e.title.native ?? "";
   if (e.format === "MOVIE" || /剧场版|劇場版/.test(n)) return "film";
   if (/精编|总集|總集/.test(n)) return "recap";
   // prequels (前传) and remakes (重制版) sit beside the seasons, not in their numbering
   if (["SPECIAL", "OVA", "MUSIC"].includes(e.format ?? "") || /番外|特别篇|特別篇|小剧场|短片|前瞻|前传|前傳|重制版|重製版/.test(n))
     return "special";
+  return null;
+}
+
+/** The name without a glued season number: "狂王2" → 狂王. */
+const rootBase = (e: Entry) => {
+  const r = titleRoot(e.title.native ?? e.title.romaji ?? String(e.id));
+  return normName(gluedNumber(r)?.base ?? r);
+};
+
+const byDate = (a: Entry, b: Entry) =>
+  (isoDate(a.startDate) ?? "9999").localeCompare(isoDate(b.startDate) ?? "9999") || a.id - b.id;
+
+/**
+ * Does a differently named season belong to the show? Yes when the Chinese names share the show's name
+ * (萌妻食神之再结良缘, 今天开始闪耀登场) or its English/pinyin title starts with the show's ("The Girl Downstairs 2").
+ * No for a spin-off with a name of its own (犬之茗 beside 猫之茗, 狂王 beside 西行纪).
+ */
+function belongs(e: Entry, anchor: Entry): boolean {
+  const r = rootBase(e);
+  const show = rootBase(anchor);
+  if (r.includes(show) || show.includes(r)) return true;
+  let common = 0;
+  while (common < Math.min(r.length, show.length) && r[common] === show[common]) common++;
+  if (common >= 3) return true;
+  const names = [anchor.title.english, anchor.title.romaji].filter(Boolean).map((t) => normName(englishSeason(t!).base));
+  const own = [e.title.english, e.title.romaji].filter(Boolean).map((t) => normName(t!));
+  return own.some((o) => names.some((n) => n.length >= 4 && o.startsWith(n)));
+}
+
+function kindOf(e: Entry, hasBareRoot: boolean, root: string): SeasonKind {
+  const n = e.title.native ?? "";
+  const side = sideKind(e);
+  if (side) return side;
   // "师兄啊师兄 最终季": the final season is a season, whatever its subtitle
   if (/最终季|最終季/.test(n)) return "season";
   // AniList splits some long shows into arcs ("斗罗大陆 阿银复活"): a subtitle, no season number, and the bare
@@ -296,11 +338,23 @@ export async function buildProposal(): Promise<Proposal> {
       const key = base && allRoots.has(normName(base)) ? rootOf(e) : "";
       parts.set(key, [...(parts.get(key) ?? []), e]);
     }
-    for (const part of parts.values()) {
+    // spin-offs with a name of their own become shows of their own (grouped by name: 狂王 and 狂王2 together)
+    for (const [key, part] of [...parts]) {
+      const anchor = [...part].sort(byDate).find((e) => !sideKind(e));
+      if (!anchor) continue;
+      for (const e of part) {
+        if (e === anchor || sideKind(e) || belongs(e, anchor)) continue;
+        const spin = `spin:${rootBase(e)}`;
+        parts.set(key, parts.get(key)!.filter((x) => x !== e));
+        parts.set(spin, [...(parts.get(spin) ?? []), e]);
+      }
+    }
+    for (const [key, part] of parts) {
       // a split-off sequel with nothing on Yunhai is left out (it can come later)
       if (!part.some((e) => index[e.id]?.length)) continue;
       const show = proposeShow(part, index);
-      if (parts.size > 1) show.flags.push(`Numbered sequel split into its own show (${parts.size} shows from one franchise)`);
+      if (key.startsWith("spin:")) show.flags.push("Spin-off split into its own show");
+      else if (parts.size > 1) show.flags.push(`Split from a franchise into ${parts.size} shows`);
       shows.push(show);
     }
   }
@@ -358,15 +412,32 @@ function proposeShow(part: Entry[], index: Record<number, { episode: number }[]>
   let last: number | null = null;
   const numbers = own.map((n, i) => {
     if (kinds[i] !== "season") return null;
-    if (n == null && last != null && HALF.test(sorted[i].title.native ?? "")) n = last; // a half: same season
+    if (n == null && last != null && isHalf(sorted[i])) n = last; // a half: same season
     if (n == null) {
       while (taken.has(next)) next++;
+      // a guess must keep airing order: "剑网3…之长漂" aired before the named 第三季, so it can't be season 4
+      if (own.some((m, j) => j > i && m != null && m < next)) {
+        kinds[i] = "arc";
+        return null;
+      }
       taken.add(next);
       n = next;
     }
     last = n;
     return n;
   });
+  // arcs that fill a gap exactly are its seasons: 妖神记 2 → 影妖篇, 黑狱篇 → 5 makes them 3 and 4
+  const seasonAt = sorted.map((_, i) => i).filter((i) => numbers[i] != null);
+  for (let k = 0; k + 1 < seasonAt.length; k++) {
+    const [a, b] = [seasonAt[k], seasonAt[k + 1]];
+    const gap = numbers[b]! - numbers[a]! - 1;
+    const arcs = sorted.map((_, i) => i).filter((i) => i > a && i < b && kinds[i] === "arc");
+    if (gap > 0 && arcs.length === gap)
+      arcs.forEach((i, m) => {
+        kinds[i] = "season";
+        numbers[i] = numbers[a]! + 1 + m;
+      });
+  }
   const seasons: ProposedSeason[] = sorted.map((e, i) => {
     const kind = kinds[i];
     const number = numbers[i];
