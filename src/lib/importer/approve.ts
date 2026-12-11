@@ -5,6 +5,7 @@ import { getMediaBatch } from "@/lib/anilist";
 import { mapLimit } from "@/lib/admin-data";
 import { sourcesAdminEnabled } from "@/lib/sources";
 import { saveImported, shiftKey } from "./index";
+import { linkEpisodes } from "../model/link";
 import { IMPORT_CHANNELS } from "./channels";
 import { normName, parseTitleFor } from "./parse";
 import {
@@ -253,6 +254,7 @@ export async function approveGroupCore(
     if (remember) s.names[normName(name)] = media;
     if (auto) s.names[normName(name)] = auto.media;
   });
+  if (added) await linkEpisodes(); // dual write: link the new videos to their episodes
   opts.onSaved?.(added);
   // followers hear about recent uploads only (an old back catalogue notifies nobody)
   await notifyNewEpisodes(

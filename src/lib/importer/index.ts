@@ -4,6 +4,7 @@ import { gql } from "../anilist";
 import { mapLimit } from "../admin-data";
 import { getStore } from "../store";
 import { adminDb } from "../sources";
+import { linkEpisodes } from "../model/link";
 import { youtube } from "../providers/youtube";
 import {
   EPISODE_LENGTH,
@@ -830,6 +831,9 @@ export async function runImport(
   } catch (e) {
     run.errors.push(`Notifications: ${e instanceof Error ? e.message : String(e)}`);
   }
+  // dual write (data model step 3): new videos point at their episode in the shows model too
+  const model = await linkEpisodes();
+  if (model.error) run.errors.push(`Shows model: ${model.error}`);
   await updateImports((s: ImportState) => {
     run.titlesCleared = clearOldTitles(s);
     s.fullyImported = [...new Set([...s.fullyImported, ...fullDone])];

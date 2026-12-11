@@ -15,6 +15,7 @@ import {
   type LocalShow,
 } from "../local-shows";
 import { adminDb, sourcesAdminEnabled } from "../sources";
+import { linkEpisodes } from "../model/link";
 import { approveGroupCore, groupItems } from "./approve";
 import { IMPORT_CHANNELS } from "./channels";
 import { readImports, readSettings, updateImports, writeSettings } from "./state";
@@ -204,7 +205,8 @@ export async function moveLocalShowCore(
   for (const r of rows ?? []) {
     const { error: e } = await db
       .from("episode_sources")
-      .update({ media_id: to, episode: r.episode + shift })
+      // the old episode no longer fits: linkEpisodes() below finds the new one
+      .update({ media_id: to, episode: r.episode + shift, episode_id: null })
       .eq("id", r.id);
     if (e) return { error: `Moved part of it, then: ${e.message}` };
   }
@@ -228,6 +230,7 @@ export async function moveLocalShowCore(
   });
   show.movedTo = to;
   await writeLocalShows(shows);
+  await linkEpisodes();
   return { ok: `Moved ${rows?.length ?? 0} servers to AniList #${to}.`, moved: rows?.length ?? 0 };
 }
 

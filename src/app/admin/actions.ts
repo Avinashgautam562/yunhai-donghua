@@ -28,6 +28,7 @@ import { recheckSources } from "@/lib/importer/recheck";
 import { subscribeAll } from "@/lib/importer/websub";
 import { approveGroupCore, groupItems, titleFor } from "@/lib/importer/approve";
 import { notifyNewEpisodes } from "@/lib/push";
+import { linkEpisodes } from "@/lib/model/link";
 import { normName } from "@/lib/importer/parse";
 import { PROVIDER_META } from "@/lib/providers/meta";
 
@@ -218,6 +219,7 @@ export async function addSource(
       return { error: "That video is already a source for this episode." };
     return { error: `Couldn't save: ${error.message}` };
   }
+  await linkEpisodes();
   updateTag(SOURCES_TAG);
   const who = src.uploader ? ` from ${src.uploader}` : "";
   return {
@@ -445,6 +447,7 @@ export async function approveImport(
     };
     if (remember) s.names[normName(item.name!)] = media;
   });
+  if (saved === "added") await linkEpisodes();
   updateTag(SOURCES_TAG);
   refresh();
   return {
@@ -527,7 +530,10 @@ export async function approveShownImports(
         updatedAt: now,
       };
   });
-  if (added) updateTag(SOURCES_TAG);
+  if (added) {
+    await linkEpisodes();
+    updateTag(SOURCES_TAG);
+  }
   refresh();
   const msg = `${added} added${dup ? `, ${dup} were already servers` : ""}.`;
   return failed.length
