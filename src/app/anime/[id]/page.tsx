@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
-import { showMetadata } from "@/lib/seo";
+import { seriesJsonLd, showMetadata } from "@/lib/seo";
+import { JsonLd } from "@/components/JsonLd";
 import { LiveIframe } from "@/components/LiveIframe";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
@@ -86,6 +87,7 @@ async function Detail({
 
   return (
     <main>
+      <JsonLd data={seriesJsonLd(m)} />
       {/* banner */}
       <div className="relative -mt-[76px] h-[380px] overflow-hidden">
         {(m.bannerImage || cover) && (

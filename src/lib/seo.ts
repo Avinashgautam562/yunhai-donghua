@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { getMedia } from "./anilist";
 import { plainText, titleOf } from "./format";
 import { getSourceIndex } from "./sources";
-import { metaDescription, pageMeta } from "./site";
+import { absoluteUrl, metaDescription, pageMeta } from "./site";
 
 /** getMedia, or null when AniList has no such id (it answers with an error). */
 async function mediaOrNull(id: number) {
@@ -61,4 +61,68 @@ export async function watchMetadata(id: number, episode: number): Promise<Metada
     imageAlt: `${title} episode ${episode}`,
     type: "video.episode",
   });
+}
+
+type SeriesInput = {
+  id: number;
+  title: { romaji: string | null; english: string | null; native: string | null };
+  description: string | null;
+  coverImage: { extraLarge: string | null; large: string | null };
+  genres: string[];
+  episodes: number | null;
+  studios: { nodes: { name: string }[] };
+  startDate?: { year: number | null; month: number | null; day: number | null };
+};
+
+const isoDate = (d?: { year: number | null; month: number | null; day: number | null }) =>
+  d?.year
+    ? [d.year, d.month, d.day]
+        .filter((x): x is number => x !== null)
+        .map((x, i) => (i ? String(x).padStart(2, "0") : String(x)))
+        .join("-")
+    : undefined;
+
+/** schema.org TVSeries for a show page. */
+export function seriesJsonLd(m: SeriesInput) {
+  const name = titleOf(m);
+  const alternates = [m.title.native, m.title.romaji].filter(
+    (t): t is string => Boolean(t) && t !== name,
+  );
+  return {
+    "@context": "https://schema.org",
+    "@type": "TVSeries",
+    name,
+    ...(alternates.length ? { alternateName: alternates } : {}),
+    url: absoluteUrl(`/anime/${m.id}`),
+    ...(synopsis(m.description) ? { description: synopsis(m.description) } : {}),
+    ...(m.coverImage.extraLarge || m.coverImage.large
+      ? { image: m.coverImage.extraLarge || m.coverImage.large }
+      : {}),
+    ...(m.genres.length ? { genre: m.genres } : {}),
+    ...(m.episodes ? { numberOfEpisodes: m.episodes } : {}),
+    ...(isoDate(m.startDate) ? { startDate: isoDate(m.startDate) } : {}),
+    ...(m.studios.nodes.length
+      ? { productionCompany: m.studios.nodes.map((s) => ({ "@type": "Organization", name: s.name })) }
+      : {}),
+    inLanguage: "zh",
+  };
+}
+
+/** schema.org TVEpisode for a watch page. */
+export function episodeJsonLd(m: SeriesInput, episode: number, thumbnail?: string | null) {
+  const name = titleOf(m);
+  return {
+    "@context": "https://schema.org",
+    "@type": "TVEpisode",
+    name: `${name} - Episode ${episode}`,
+    episodeNumber: episode,
+    url: absoluteUrl(`/anime/${m.id}/watch/${episode}`),
+    ...(thumbnail || m.coverImage.large ? { image: thumbnail || m.coverImage.large } : {}),
+    inLanguage: "zh",
+    partOfSeries: {
+      "@type": "TVSeries",
+      name,
+      url: absoluteUrl(`/anime/${m.id}`),
+    },
+  };
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
-import { watchMetadata } from "@/lib/seo";
+import { episodeJsonLd, watchMetadata } from "@/lib/seo";
+import { JsonLd } from "@/components/JsonLd";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import { isLocalId, movedTarget } from "@/lib/local-shows";
@@ -51,8 +52,10 @@ async function Player({
   const { media: m, episode, sources, prev, next, episodes, coming } = view;
   const base = `/anime/${m.id}`;
 
+  const thumb = episodes.find((e) => e.episode === episode)?.thumbnail;
   const main = (
       <>
+        <JsonLd data={episodeJsonLd(m, episode, thumb)} />
         <RecordView
           accounts={accountsEnabled}
           mediaId={m.id}
