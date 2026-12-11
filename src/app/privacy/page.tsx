@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { Contact, LegalPage } from "@/components/LegalPage";
+import { pageMeta } from "@/lib/site";
 
-export const metadata = {
+export const metadata = pageMeta({
   title: "Privacy Policy",
   description:
     "What Yunhai stores about you, why, and how to export or delete it.",
-};
+  path: "/privacy",
+});
 
 export default function PrivacyPage() {
   return (

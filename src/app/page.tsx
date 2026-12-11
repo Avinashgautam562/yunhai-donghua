@@ -10,6 +10,13 @@ import { PosterCard, SectionTitle } from "@/components/ui";
 import { TimeAgo } from "@/components/time";
 import { ContinueWatching } from "@/components/ContinueWatching";
 import { Suspense } from "react";
+import { pageMeta } from "@/lib/site";
+
+export const metadata = pageMeta({
+  description:
+    "Donghua (Chinese anime) airing schedules, show guides and official free episodes from the studios' own YouTube channels.",
+  path: "/",
+});
 
 export default async function Home() {
   const data = await getHomeView();

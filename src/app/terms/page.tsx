@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { Contact, LegalPage } from "@/components/LegalPage";
+import { pageMeta } from "@/lib/site";
 
-export const metadata = {
+export const metadata = pageMeta({
   title: "Terms of Use",
   description: "The rules for using Yunhai.",
-};
+  path: "/terms",
+});
 
 export default function TermsPage() {
   return (

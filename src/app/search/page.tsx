@@ -5,8 +5,13 @@ import { searchDonghua } from "@/lib/search";
 import { statusOf } from "@/lib/format";
 import { PosterCard, SectionTitle } from "@/components/ui";
 import { SearchBox } from "@/components/SearchBox";
+import { pageMeta } from "@/lib/site";
 
-export const metadata = { title: "Browse" };
+export const metadata = pageMeta({
+  title: "Browse donghua",
+  description: "Browse and search Chinese anime (donghua) by title or genre, and see which have episodes on Yunhai.",
+  path: "/search",
+});
 
 export default function SearchPage(props: PageProps<"/search">) {
   return (
