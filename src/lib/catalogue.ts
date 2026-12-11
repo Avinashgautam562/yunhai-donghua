@@ -77,7 +77,10 @@ export function matchCatalogue(shows: CatalogueShow[], query: string): Catalogue
         score = Math.max(score, 75);
       if (words.length > 1) {
         const nw = n.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-        if (words.every((w) => nw.some((x) => x.startsWith(w)))) score = Math.max(score, 55);
+        // the words in order, side by side ("soul land 2" in "Soul Land 2: …"), each the start of a word;
+        // not scattered ("zhu xian" must not match "Fanren Xiu Xian Zhuan")
+        const run = nw.some((_, i) => words.every((w, j) => nw[i + j]?.startsWith(w)));
+        if (run) score = Math.max(score, 55);
       }
     }
     if (score) scored.push({ m, score });
