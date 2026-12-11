@@ -236,7 +236,11 @@ function kindOf(e: Entry, hasBareRoot: boolean, root: string): SeasonKind {
   const n = e.title.native ?? "";
   if (e.format === "MOVIE" || /剧场版|劇場版/.test(n)) return "film";
   if (/精编|总集|總集/.test(n)) return "recap";
-  if (["SPECIAL", "OVA", "MUSIC"].includes(e.format ?? "") || /番外|特别篇|特別篇|小剧场/.test(n)) return "special";
+  // prequels (前传) and remakes (重制版) sit beside the seasons, not in their numbering
+  if (["SPECIAL", "OVA", "MUSIC"].includes(e.format ?? "") || /番外|特别篇|特別篇|小剧场|前传|前傳|重制版|重製版/.test(n))
+    return "special";
+  // "师兄啊师兄 最终季": the final season is a season, whatever its subtitle
+  if (/最终季|最終季/.test(n)) return "season";
   // AniList splits some long shows into arcs ("斗罗大陆 阿银复活"): a subtitle, no season number, and the bare
   // show exists in the group
   if (hasBareRoot && titleRoot(n) === root && /\D/.test(subtitleOf(n)) && seasonMarker(e, root) == null) return "arc";
@@ -381,6 +385,9 @@ function proposeShow(part: Entry[], index: Record<number, { episode: number }[]>
   if (seasons.some((s) => s.kind === "arc")) flags.push(`${seasons.filter((s) => s.kind === "arc").length} arcs`);
   const guessed = sorted.filter((e, i) => seasons[i].kind === "season" && seasons[i].number! > 1 && seasonMarker(e, root) == null);
   if (guessed.length) flags.push("Season numbers guessed from order");
+  const used = [...new Set(seasons.map((x) => x.number).filter((n): n is number => n != null))].sort((a, b) => a - b);
+  const missing = used.length ? Array.from({ length: used.at(-1)! }, (_, i) => i + 1).filter((n) => !used.includes(n)) : [];
+  if (missing.length) flags.push(`Season numbers skip ${missing.join(", ")}`);
 
   const statuses = part.map((e) => e.status);
   const status = statuses.includes("RELEASING")
