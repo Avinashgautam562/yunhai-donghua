@@ -292,3 +292,10 @@ On Supabase (`en_US.UTF-8`), trigrams work on Chinese: `show_trgm('完美世界'
   A guessed number must keep airing order, so 剑网3's 之长漂 is an arc.
 - 风起洛阳 keeps `/donghua/luoyang`: "Luoyang" is its official English title.
 - Prequels (前传), remakes (重制版), shorts (短片) and previews (前瞻) are specials. A final season (最终季) is a season.
+
+**Step 2 done, 11 Dec 2026:** saved 376 shows, 729 seasons (637 seasons, 65 arcs, 16 specials, 11 films),
+10,333 episodes, 4,100 names and 729 old-page redirects. The link statement (`LINK_SQL` in
+`src/lib/model/save.ts`) pointed all 10,702 `episode_sources` rows at their episodes, and every row was checked
+against its page and number. Episode numbers are unchanged: each old page id is one season. Nothing on the site
+reads the new tables yet.
+Undo: `delete from public.shows;` removes everything under the shows and empties `episode_sources.episode_id`.
