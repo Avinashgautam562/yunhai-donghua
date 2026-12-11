@@ -148,7 +148,7 @@ function SearchField({ initial }: { initial: string }) {
                 >
                   {s.cover ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={s.cover} alt="" className="h-12 w-8 shrink-0 rounded object-cover" />
+                    <img src={s.cover} alt={`${s.title} poster`} className="h-12 w-8 shrink-0 rounded object-cover" />
                   ) : (
                     <span className="h-12 w-8 shrink-0 rounded bg-white/5" />
                   )}

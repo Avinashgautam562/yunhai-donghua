@@ -136,7 +136,7 @@ export default async function Home() {
                     {m.coverImage.large && (
                       <Image
                         src={m.coverImage.large}
-                        alt=""
+                        alt={`${titleOf(m)} poster`}
                         fill
                         sizes="46px"
                         className="object-cover"

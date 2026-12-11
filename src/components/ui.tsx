@@ -89,7 +89,7 @@ export function PosterCard({
         {img && (
           <Image
             src={img}
-            alt=""
+            alt={`${titleOf(media)} poster`}
             fill
             priority={priority}
             sizes="(min-width:1280px) 200px, (min-width:768px) 22vw, 45vw"

@@ -68,7 +68,7 @@ export function HistoryCard({ row }: { row: HistoryRow }) {
         {row.cover && (
           <Image
             src={row.cover}
-            alt=""
+            alt={`${row.title} poster`}
             fill
             sizes="52px"
             className="object-cover"

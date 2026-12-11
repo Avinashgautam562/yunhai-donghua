@@ -40,7 +40,7 @@ export function Hero({
           <Image
             key={s.id}
             src={s.bannerImage!}
-            alt=""
+            alt={`${titleOf(s)} banner`}
             fill
             priority={i === 0}
             sizes="1320px"
@@ -162,7 +162,7 @@ export function Hero({
             {s.coverImage.large && (
               <Image
                 src={s.coverImage.large}
-                alt=""
+                alt={`${titleOf(s)} poster`}
                 fill
                 sizes="52px"
                 className="object-cover"

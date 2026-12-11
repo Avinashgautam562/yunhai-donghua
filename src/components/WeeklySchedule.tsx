@@ -102,7 +102,7 @@ export function WeeklySchedule({ items }: { items: AiringItem[] }) {
                       {it.media.coverImage.large && (
                         <Image
                           src={it.media.coverImage.large}
-                          alt=""
+                          alt={`${titleOf(it.media)} poster`}
                           fill
                           sizes="44px"
                           className="object-cover"

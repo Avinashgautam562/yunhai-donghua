@@ -121,7 +121,7 @@ export function GuestMe({ accounts }: { accounts: boolean }) {
                     {b.cover && (
                       <Image
                         src={b.cover}
-                        alt=""
+                        alt={`${b.title} poster`}
                         fill
                         sizes="200px"
                         className="object-cover"

@@ -236,7 +236,7 @@ async function Detail({
                           {(v.thumbnail ?? m.bannerImage ?? cover) && (
                             <Image
                               src={(v.thumbnail ?? m.bannerImage ?? cover)!}
-                              alt=""
+                              alt={`${titleOf(m)} episode ${v.episode}`}
                               fill
                               sizes="(min-width:768px) 260px, 45vw"
                               // thumbnails come from several video hosts, so they're shown as-is
@@ -303,7 +303,7 @@ async function Detail({
                         {c.node.image.large && (
                           <Image
                             src={c.node.image.large}
-                            alt=""
+                            alt={c.node.name.full}
                             fill
                             sizes="44px"
                             className="object-cover"
