@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-/** The "page not found" screen, shared by not-found.tsx and the /missing route Proxy rewrites to. */
+/** The "page not found" screen (app/not-found.tsx), also shown when Proxy finds no such show or episode. */
 export function NotFoundView() {
   return (
     <main className="mx-auto mt-16 max-w-lg px-3 text-center sm:px-6">

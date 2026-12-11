@@ -27,8 +27,12 @@ async function showStatus(origin: string, id: number): Promise<ShowStatus> {
   }
 }
 
+/**
+ * Rewrites to a path no route matches, so Next.js renders app/not-found.tsx with a 404. (Rewriting to a real
+ * page keeps that page's 200 in production: a prerendered page ignores the status given here.)
+ */
 const notFound = (request: NextRequest) =>
-  NextResponse.rewrite(new URL("/missing", request.url), { status: 404 });
+  NextResponse.rewrite(new URL("/_not-on-yunhai", request.url), { status: 404 });
 
 /**
  * Show and watch pages stream (Cache Components), so a notFound() inside them can't change the 200 status.
