@@ -1,30 +1,72 @@
 import "server-only";
-import { searchMedia, type Media } from "./anilist";
+import {
+  BROWSE_PAGE_SIZE,
+  BROWSE_STATUSES,
+  browseMedia,
+  searchMedia,
+  type BrowseFilter,
+  type BrowseStatus,
+  type Media,
+} from "./anilist";
 import { getCatalogue, matchCatalogue } from "./catalogue";
 import { spacedPinyin } from "./pinyin";
 import { getSourceIndex } from "./sources";
 
 export type SearchResult = {
   results: Media[];
+  /** Exact count when known without extra requests (searches, playable filter); else null (see countMedia). */
+  total: number | null;
+  hasNextPage: boolean;
   /** AniList couldn't be reached: only shows on Yunhai could be searched (maybe none). */
   failed: boolean;
 };
 
+export type BrowseQuery = BrowseFilter & { page: number; playable: boolean };
+
+const STATUS_OF: Record<BrowseStatus, string> = BROWSE_STATUSES;
+
+/** Shows on Yunhai only: filtered, sorted and paged here from the cached catalogue, no AniList request. */
+async function browsePlayable(f: BrowseQuery): Promise<SearchResult> {
+  const catalogue = await getCatalogue().catch((e) => {
+    console.error("[search] catalogue:", e);
+    return null;
+  });
+  if (!catalogue) return { results: [], total: 0, hasNextPage: false, failed: true };
+  let list: Media[] = f.q ? matchCatalogue(catalogue, f.q) : [...catalogue];
+  if (f.genre) list = list.filter((m) => m.genres.includes(f.genre));
+  if (f.status) list = list.filter((m) => m.status === STATUS_OF[f.status as BrowseStatus]);
+  const sort = f.sort || (f.q ? "" : "popular");
+  if (sort === "popular") list.sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+  if (sort === "score") list.sort((a, b) => (b.averageScore ?? 0) - (a.averageScore ?? 0));
+  if (sort === "newest")
+    list.sort((a, b) => (b.seasonYear ?? 0) - (a.seasonYear ?? 0) || b.id - a.id);
+  const start = (f.page - 1) * BROWSE_PAGE_SIZE;
+  return {
+    results: list.slice(start, start + BROWSE_PAGE_SIZE),
+    total: list.length,
+    hasNextPage: start + BROWSE_PAGE_SIZE < list.length,
+    failed: false,
+  };
+}
+
 /**
- * The full search: shows on Yunhai that match (also by joined pinyin or initials) first, then AniList's
- * results. If AniList finds nothing for joined pinyin ("xianni"), it asks again with the syllables spaced.
+ * Browse and search. Searching puts shows on Yunhai that match (also by joined pinyin or initials) ahead of AniList's
+ * results on the first page; if AniList finds nothing for joined pinyin ("xianni"), it asks again with spaced syllables.
  */
-export async function searchDonghua(q: string, genre: string): Promise<SearchResult> {
-  if (!q) {
+export async function searchDonghua(f: BrowseQuery): Promise<SearchResult> {
+  if (f.playable) return browsePlayable(f);
+  const filter = { q: f.q, genre: f.genre, status: f.status, sort: f.sort };
+  if (!f.q || f.page > 1) {
     try {
-      return { results: await searchMedia("", genre), failed: false };
+      const r = await browseMedia({ ...filter, page: f.page });
+      return { results: r.media, total: r.total, hasNextPage: r.hasNextPage, failed: false };
     } catch (e) {
       console.error("[search]", e);
-      return { results: [], failed: true };
+      return { results: [], total: null, hasNextPage: false, failed: true };
     }
   }
   const [remote, catalogue] = await Promise.all([
-    searchMedia(q, genre).catch((e) => {
+    browseMedia({ ...filter, page: 1 }).catch((e) => {
       console.error("[search]", e);
       return null;
     }),
@@ -34,14 +76,23 @@ export async function searchDonghua(q: string, genre: string): Promise<SearchRes
     }),
   ]);
   let anilist = remote;
-  const spaced = spacedPinyin(q);
-  if (anilist && anilist.length === 0 && spaced)
-    anilist = await searchMedia(spaced, genre).catch(() => []);
-  let local = matchCatalogue(catalogue, q);
-  if (genre) local = local.filter((m) => m.genres.includes(genre));
+  const spaced = spacedPinyin(f.q);
+  if (anilist && anilist.media.length === 0 && spaced)
+    anilist = await browseMedia({ ...filter, q: spaced, page: 1 }).catch(() => null);
+  let local = matchCatalogue(catalogue, f.q);
+  if (f.genre) local = local.filter((m) => m.genres.includes(f.genre));
+  if (f.status) local = local.filter((m) => m.status === STATUS_OF[f.status as BrowseStatus]);
   const seen = new Set<number>();
-  const results = [...local, ...(anilist ?? [])].filter((m) => !seen.has(m.id) && seen.add(m.id));
-  return { results, failed: anilist === null };
+  const results = [...local, ...(anilist?.media ?? [])].filter(
+    (m) => !seen.has(m.id) && seen.add(m.id),
+  );
+  const extra = results.length - (anilist?.media.length ?? 0);
+  return {
+    results,
+    total: anilist?.total != null ? anilist.total + extra : anilist ? null : results.length,
+    hasNextPage: anilist?.hasNextPage ?? false,
+    failed: anilist === null,
+  };
 }
 
 export type Suggestion = {

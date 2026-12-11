@@ -272,20 +272,107 @@ export async function getAiredHistory(
   return out;
 }
 
+/** Quick search, first page only (suggestions and the plain search). */
 export async function searchMedia(q: string, genre: string) {
+  return (await browseMedia({ q, genre, status: "", sort: "", page: 1 })).media;
+}
+
+export const BROWSE_SORTS = {
+  popular: "POPULARITY_DESC",
+  score: "SCORE_DESC",
+  newest: "START_DATE_DESC",
+} as const;
+export type BrowseSort = keyof typeof BROWSE_SORTS;
+
+export const BROWSE_STATUSES = {
+  airing: "RELEASING",
+  finished: "FINISHED",
+  upcoming: "NOT_YET_RELEASED",
+  hiatus: "HIATUS",
+} as const;
+export type BrowseStatus = keyof typeof BROWSE_STATUSES;
+
+export type BrowseFilter = {
+  q: string;
+  genre: string;
+  status: BrowseStatus | "";
+  /** Empty: best match when searching, else most popular. */
+  sort: BrowseSort | "";
+};
+
+export const BROWSE_PAGE_SIZE = 36;
+/** AniList reports this when there are more results than it will count. */
+const TOTAL_CAP = 5000;
+
+const browseArgs = (f: BrowseFilter) => ({
+  q: f.q || undefined,
+  genre: f.genre || undefined,
+  status: f.status ? BROWSE_STATUSES[f.status] : undefined,
+});
+const BROWSE_VARS = "$q: String, $genre: String, $status: MediaStatus";
+const BROWSE_WHERE = `type: ANIME, countryOfOrigin: "CN", isAdult: false, search: $q, genre: $genre, status: $status`;
+
+/** One page of Chinese animation for Browse. Cached per filter and page, so AniList sees it once an hour at most. */
+export async function browseMedia(
+  f: BrowseFilter & { page: number },
+): Promise<{ media: Media[]; hasNextPage: boolean; total: number | null }> {
   "use cache";
   cacheLife("hours");
-
-  const data = await gql<{ Page: { media: Media[] } }>(
-    `query ($q: String, $genre: String) {
-      Page(perPage: 36) {
-        media(type: ANIME, countryOfOrigin: "CN", isAdult: false, search: $q, genre: $genre,
-              sort: ${q ? "SEARCH_MATCH" : "POPULARITY_DESC"}) { ${MEDIA_FIELDS} }
+  const sort = f.sort ? BROWSE_SORTS[f.sort] : f.q ? "SEARCH_MATCH" : "POPULARITY_DESC";
+  const data = await gql<{
+    Page: { pageInfo: { total: number; hasNextPage: boolean }; media: Media[] };
+  }>(
+    `query (${BROWSE_VARS}, $page: Int) {
+      Page(page: $page, perPage: ${BROWSE_PAGE_SIZE}) {
+        pageInfo { total hasNextPage }
+        media(${BROWSE_WHERE}, sort: [${sort}, ID_DESC]) { ${MEDIA_FIELDS} }
       }
     }`,
-    { q: q || undefined, genre: genre || undefined },
+    { ...browseArgs(f), page: f.page },
   );
-  return data.Page.media;
+  const { total, hasNextPage } = data.Page.pageInfo;
+  return {
+    media: data.Page.media,
+    hasNextPage,
+    // the reported total is only real below AniList's cap
+    total: total < TOTAL_CAP ? total : null,
+  };
+}
+
+/**
+ * How many titles match a Browse filter. AniList reports at most 5,000, so above that the last page is found by
+ * halving (about 7 tiny requests), cached for a day per filter.
+ */
+export async function countMedia(f: BrowseFilter): Promise<number> {
+  "use cache";
+  cacheLife("days");
+  const page = async (n: number) =>
+    (
+      await gql<{ Page: { pageInfo: { total: number }; media: { id: number }[] } }>(
+        `query (${BROWSE_VARS}, $page: Int) {
+          Page(page: $page, perPage: 50) {
+            pageInfo { total }
+            media(${BROWSE_WHERE}) { id }
+          }
+        }`,
+        { ...browseArgs({ ...f, sort: "" }), page: n },
+      )
+    ).Page;
+  const first = await page(1);
+  if (first.pageInfo.total < TOTAL_CAP) return first.pageInfo.total;
+  // find the last non-empty page of 50 (AniList serves at most 100 such pages)
+  let lo = 1;
+  let hi = 100;
+  let lastLen = first.media.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const p = await page(mid);
+    if (p.media.length) {
+      lo = mid;
+      lastLen = p.media.length;
+    } else hi = mid - 1;
+  }
+  return (lo - 1) * 50 + lastLen;
 }
 
 export const GENRES = [

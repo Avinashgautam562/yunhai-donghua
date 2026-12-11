@@ -13,7 +13,7 @@ export function SectionTitle({
 }: {
   glyph: string;
   title: string;
-  sub?: string;
+  sub?: ReactNode;
   action?: ReactNode;
   id?: string;
 }) {
