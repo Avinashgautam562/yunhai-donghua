@@ -53,8 +53,8 @@ async function browsePlayable(f: BrowseQuery): Promise<SearchResult> {
 }
 
 /** Matches among shows on Yunhai (one entry per show), and every page id those matches stand for. */
-async function localMatches(q: string) {
-  const { entries, covered } = await searchEntries().catch((e) => {
+async function localMatches(q: string, withAniList: boolean) {
+  const { entries, covered } = await searchEntries(withAniList).catch((e) => {
     console.error("[search] catalogue:", e);
     return { entries: [] as Awaited<ReturnType<typeof getCatalogue>>, covered: new Map<number, number[]>() };
   });
@@ -85,7 +85,7 @@ export async function searchDonghua(f: BrowseQuery): Promise<SearchResult> {
       console.error("[search]", e);
       return null;
     }),
-    localMatches(f.q),
+    localMatches(f.q, true),
   ]);
   let anilist = remote;
   const spaced = spacedPinyin(f.q);
@@ -118,7 +118,7 @@ export type Suggestion = {
 
 /** Up to 7 quick suggestions while typing: shows on Yunhai first, AniList only to fill a short list. */
 export async function suggest(q: string): Promise<{ results: Suggestion[]; partial: boolean }> {
-  const found = await localMatches(q);
+  const found = await localMatches(q, false);
   let partial = found.failed;
   let list: Media[] = found.matches.slice(0, 7);
   // AniList only fills a short list: a matched show counts once per season it stands for (Perfect World is 7),

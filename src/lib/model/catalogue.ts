@@ -2,14 +2,22 @@ import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { getCatalogue, type CatalogueShow } from "../catalogue";
 import { publicDb, SOURCES_TAG } from "../sources";
-import { defaultSeason, getAllModelShows, MODEL_TAG } from "./read";
+import { defaultSeason, getAllModelShows, MODEL_TAG, showName } from "./read";
 
 /**
  * Search entries for whole shows (data model step 6c): one per show in the shows model, shaped like a catalogue
- * entry so the same matching applies. Its id is the page id of the season the show page opens on (so links go to
- * /donghua/<slug>), its title is the show's, and its other names are every alias in show_aliases.
+ * entry so the same matching applies. Built from the database only (names, aliases, poster, status), so search
+ * keeps working when AniList refuses requests. Its id is the page id of the season the show page opens on (so links
+ * go to /donghua/<slug>). AniList's details (genres, score, popularity) are merged in where the catalogue is at hand.
  */
 export type ShowEntry = CatalogueShow & { pageIds: number[] };
+
+const STATUS: Record<string, string> = {
+  airing: "RELEASING",
+  finished: "FINISHED",
+  upcoming: "NOT_YET_RELEASED",
+  hiatus: "HIATUS",
+};
 
 async function aliasesByShow(): Promise<Map<number, string[]>> {
   const out = new Map<number, string[]>();
@@ -27,49 +35,81 @@ async function aliasesByShow(): Promise<Map<number, string[]>> {
   return out;
 }
 
+/** Every show with videos on Yunhai, from the database only. Ranked among equals by episodes on Yunhai. */
 export async function getShowCatalogue(): Promise<ShowEntry[]> {
   "use cache";
   cacheTag(MODEL_TAG, SOURCES_TAG);
   cacheLife("hours");
-  const [shows, aliases, catalogue] = await Promise.all([getAllModelShows(), aliasesByShow(), getCatalogue()]);
-  const byId = new Map(catalogue.map((m) => [m.id, m]));
+  const [shows, aliases] = await Promise.all([getAllModelShows(), aliasesByShow()]);
   const out: ShowEntry[] = [];
   for (const show of shows) {
-    const pageIds = show.seasons.map((s) => s.pageId).filter((id): id is number => id !== null);
-    const opens = defaultSeason(show)?.pageId;
-    // the card shows the season the show page opens on; a show with no season on Yunhai isn't listed here
-    const rep = (opens && byId.get(opens)) || pageIds.map((id) => byId.get(id)).find(Boolean);
-    if (!rep) continue;
-    const seasons = pageIds.map((id) => byId.get(id)).filter((m): m is CatalogueShow => Boolean(m));
+    const opens = defaultSeason(show);
+    const onYunhai = show.seasons.reduce((n, s) => n + s.episodes, 0);
+    if (!opens?.pageId || !onYunhai) continue;
+    const titles = show.seasons.map((s) => s.title).filter((t): t is string => Boolean(t));
     out.push({
-      ...rep,
+      id: opens.pageId,
       title: { english: show.titleEn, romaji: show.titlePinyin, native: show.titleZh },
-      synonyms: [...new Set([...(aliases.get(show.id) ?? []), ...seasons.flatMap((m) => [m.title.english, m.title.romaji, m.title.native, ...m.synonyms])])].filter(
-        (n): n is string => Boolean(n),
-      ),
-      popularity: Math.max(...seasons.map((m) => m.popularity ?? 0)),
-      genres: [...new Set(seasons.flatMap((m) => m.genres))],
-      pageIds,
+      synonyms: [...new Set([showName(show), ...(aliases.get(show.id) ?? []), ...titles])],
+      coverImage: { extraLarge: show.posterUrl, large: show.posterUrl, color: null },
+      bannerImage: null,
+      genres: [],
+      averageScore: null,
+      popularity: onYunhai,
+      episodes: null,
+      status: show.status ? (STATUS[show.status] ?? null) : null,
+      format: null,
+      season: null,
+      seasonYear: opens.startsOn ? Number(opens.startsOn.slice(0, 4)) : null,
+      studios: { nodes: [] },
+      nextAiringEpisode: null,
+      description: null,
+      pageIds: show.seasons.map((s) => s.pageId).filter((id): id is number => id !== null),
     });
   }
   return out;
 }
 
 /**
- * What search matches against: whole shows, plus any page on Yunhai not in the shows model yet (new pages wait for
- * an admin), as before. Falls back to the plain page catalogue if the model can't be read.
+ * What search matches against, and every page id each entry stands for.
+ * `withAniList`: also use the AniList catalogue, if it can be had: its genres, scores and popularity for the shows,
+ * and pages on Yunhai not in the shows model yet. The search box skips it, so it never waits on AniList.
  */
-export async function searchEntries(): Promise<{ entries: CatalogueShow[]; covered: Map<number, number[]> }> {
-  const catalogue = await getCatalogue();
-  const shows = await getShowCatalogue().catch((e) => {
-    console.error("[search] shows:", e);
-    return [] as ShowEntry[];
-  });
-  const covered = new Map<number, number[]>(); // entry id → every page id it stands for
+export async function searchEntries(withAniList: boolean): Promise<{ entries: CatalogueShow[]; covered: Map<number, number[]> }> {
+  const [shows, catalogue] = await Promise.all([
+    getShowCatalogue().catch((e) => {
+      console.error("[search] shows:", e);
+      return [] as ShowEntry[];
+    }),
+    withAniList
+      ? getCatalogue().catch((e) => {
+          console.error("[search] catalogue:", e);
+          return [] as CatalogueShow[];
+        })
+      : ([] as CatalogueShow[]),
+  ]);
+  const byId = new Map(catalogue.map((m) => [m.id, m]));
+  const covered = new Map<number, number[]>();
   const inModel = new Set<number>();
-  for (const s of shows) {
-    covered.set(s.id, s.pageIds);
-    for (const id of s.pageIds) inModel.add(id);
-  }
-  return { entries: [...shows, ...catalogue.filter((m) => !inModel.has(m.id))], covered };
+  const entries: CatalogueShow[] = shows.map(({ pageIds, ...s }) => {
+    covered.set(s.id, pageIds);
+    for (const id of pageIds) inModel.add(id);
+    const seasons = pageIds.map((id) => byId.get(id)).filter((m): m is CatalogueShow => Boolean(m));
+    if (!seasons.length) return s;
+    const rep = byId.get(s.id) ?? seasons[0];
+    return {
+      ...s,
+      synonyms: [...new Set([...s.synonyms, ...seasons.flatMap((m) => [m.title.english, m.title.romaji, m.title.native, ...m.synonyms])])].filter(
+        (n): n is string => Boolean(n),
+      ),
+      genres: [...new Set(seasons.flatMap((m) => m.genres))],
+      averageScore: rep.averageScore,
+      popularity: Math.max(...seasons.map((m) => m.popularity ?? 0)),
+      format: rep.format,
+      seasonYear: rep.seasonYear ?? s.seasonYear,
+      studios: rep.studios,
+      coverImage: { ...s.coverImage, color: rep.coverImage.color },
+    };
+  });
+  return { entries: [...entries, ...catalogue.filter((m) => !inModel.has(m.id))], covered };
 }
