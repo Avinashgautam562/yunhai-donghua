@@ -163,17 +163,26 @@ const SEASON_MARK =
  * "仙逆 剧场版 神临之战" → 仙逆. A digit glued to the name stays ("斗罗大陆2"): that's a different story.
  */
 export function titleRoot(native: string): string {
-  const s = native.normalize("NFKC").replace(SEASON_MARK, " ").trim();
-  const head = s.split(/[\s:：·・|｜—–\-_(（【「《]/)[0].trim();
+  const s = cleanTitle(native);
+  let head = s.split(/[\s:：|｜—–\-_(（【「《]/)[0].trim();
+  // "灵笼·中章" → 灵笼, but "镜·双城" keeps its dot: one character isn't a name
+  const dot = head.split(/[·・]/)[0];
+  if (dot.length >= 2) head = dot;
   return head || s;
 }
 
-/** Text after the root, ignoring season wording: the arc or film subtitle. */
-const subtitleOf = (native: string) =>
+/** Season wording, a year in brackets ("逆天邪神 (2023)") and a Latin tag in front ("md 风起洛阳") taken out. */
+const cleanTitle = (native: string) =>
   native
     .normalize("NFKC")
     .replace(SEASON_MARK, " ")
-    .trim()
+    .replace(/[(（]\d{4}[)）]/g, " ")
+    .replace(/^[A-Za-z0-9]{1,4}\s+(?=\p{Script=Han})/u, "")
+    .trim();
+
+/** Text after the root, ignoring season wording: the arc or film subtitle. */
+const subtitleOf = (native: string) =>
+  cleanTitle(native)
     .slice(titleRoot(native).length)
     .replace(/^[\s:：·・|｜—–\-_]+/, "")
     .trim();
@@ -202,7 +211,7 @@ function nativeMarker(n: string): number | null {
 }
 
 /** "苍兰诀 下部": the second half of a season, not a new one. */
-const HALF = /上部|下部|上半|下半|上卷|下卷|中章/;
+const HALF = /上部|下部|上半|下半|上卷|下卷|中章|\s[上下]$/;
 
 /** The season number an entry names itself. `root` is the show's name: "剑网3" is a name, "牧神记2" is season 2. */
 function seasonMarker(e: Entry, root: string): number | null {
@@ -237,7 +246,7 @@ function kindOf(e: Entry, hasBareRoot: boolean, root: string): SeasonKind {
   if (e.format === "MOVIE" || /剧场版|劇場版/.test(n)) return "film";
   if (/精编|总集|總集/.test(n)) return "recap";
   // prequels (前传) and remakes (重制版) sit beside the seasons, not in their numbering
-  if (["SPECIAL", "OVA", "MUSIC"].includes(e.format ?? "") || /番外|特别篇|特別篇|小剧场|前传|前傳|重制版|重製版/.test(n))
+  if (["SPECIAL", "OVA", "MUSIC"].includes(e.format ?? "") || /番外|特别篇|特別篇|小剧场|短片|前瞻|前传|前傳|重制版|重製版/.test(n))
     return "special";
   // "师兄啊师兄 最终季": the final season is a season, whatever its subtitle
   if (/最终季|最終季/.test(n)) return "season";
@@ -378,9 +387,20 @@ function proposeShow(part: Entry[], index: Record<number, { episode: number }[]>
     };
   });
 
-  const main = sorted.find((_, i) => seasons[i].kind === "season") ?? sorted[0];
-  const english = main.title.english ? englishSeason(main.title.english).base : null;
-  const pinyin = main.title.romaji ? englishSeason(main.title.romaji).base : null;
+  // the show is named after its bare entry ("斗罗大陆"), else its first season
+  const bare = sorted.find(
+    (e, i) => seasons[i].kind === "season" && !subtitleOf(e.title.native ?? "") && normName(titleRoot(e.title.native ?? "")) === normName(root),
+  );
+  const main = bare ?? sorted.find((_, i) => seasons[i].kind === "season") ?? sorted[0];
+  // "Huyao Xiao Hongniang: Xiasha" names an arc, not the show: keep what's before the colon
+  const nameOf = (t: string | null) => {
+    if (!t) return null;
+    const base = englishSeason(t.replace(/\s*\(\d{4}\)/g, "")).base;
+    const cut = subtitleOf(main.title.native ?? "") ? base.split(/\s*[:：]\s*|\s+-\s+/)[0] : base;
+    return cut.trim() || null;
+  };
+  const english = nameOf(main.title.english);
+  const pinyin = nameOf(main.title.romaji);
   if (!english) flags.push("No English title: slug from pinyin");
   if (seasons.some((s) => s.kind === "arc")) flags.push(`${seasons.filter((s) => s.kind === "arc").length} arcs`);
   const guessed = sorted.filter((e, i) => seasons[i].kind === "season" && seasons[i].number! > 1 && seasonMarker(e, root) == null);
@@ -403,7 +423,7 @@ function proposeShow(part: Entry[], index: Record<number, { episode: number }[]>
     key: String(Math.min(...part.map((e) => e.id))),
     slug: slugify(english ?? pinyin ?? "") || `show-${main.id}`,
     titleEn: english,
-    titleZh: root || main.title.native || main.title.romaji || `#${main.id}`,
+    titleZh: titleRoot(main.title.native ?? "") || root || main.title.native || main.title.romaji || `#${main.id}`,
     titlePinyin: pinyin,
     status,
     posterUrl: main.coverImage.extraLarge ?? main.coverImage.large,
