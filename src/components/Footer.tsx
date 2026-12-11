@@ -19,8 +19,8 @@ export function Footer() {
               >
                 AniList
               </a>
-              . Episodes play from official channels and sources Yunhai is
-              licensed to use. Every episode plays right here on Yunhai.
+              . Episodes are embedded from official YouTube channels when
+              available.
             </p>
             <p className="flex gap-4 text-xs text-mist/50">
               <Link href="/privacy" className="hover:text-jade">
