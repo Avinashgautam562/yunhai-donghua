@@ -299,3 +299,13 @@ On Supabase (`en_US.UTF-8`), trigrams work on Chinese: `show_trgm('完美世界'
 against its page and number. Episode numbers are unchanged: each old page id is one season. Nothing on the site
 reads the new tables yet.
 Undo: `delete from public.shows;` removes everything under the shows and empties `episode_sources.episode_id`.
+
+**Step 5 changed, decided 11 Dec 2026:**
+- **Signed-in data and notifications:** `supabase/migrations/0008_accounts_show_ids.sql` adds nullable `show_id` to
+  `bookmarks`, `watch_history` and `push_follows`, and `episode_id` to `watch_history` (the last episode) and
+  `push_sent` (unique, so an episode is announced once whatever page id it came under).
+  - Database triggers fill them on every write, because signed-in writes can't read `show_redirects`. The app code is unchanged.
+  - Existing rows are filled in the same migration. Pages not in the model get null until they are added; the fill part can be re-run.
+  - Tested on a local Postgres 16: it runs twice without errors, fills rows when written as a viewer and as the server, viewers still can't read `show_redirects` or call the functions, deleting a show leaves the rows with null ids, and the rollback in its header removes everything.
+- **Guest browser data moves to step 6:** `/api/id-map` and the localStorage `v2` keys ship in the same release that
+  switches the URLs, because nothing reads show ids before then. Merging bookmarks of two seasons of one show also happens in step 6.
