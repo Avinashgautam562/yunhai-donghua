@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { requireAdmin } from "@/lib/auth";
+import { waitingPages } from "@/lib/model/link";
 import { buildProposal, type ProposedShow } from "@/lib/model/propose";
 import { Cover, Panel, Pill, Stat } from "../ui";
 
@@ -34,7 +35,7 @@ async function Model({ searchParams }: { searchParams: Promise<{ view?: string; 
   const sp = await searchParams;
   const view: View = sp.view && Object.hasOwn(VIEWS, sp.view) ? (sp.view as View) : "flagged";
   const q = (sp.q ?? "").trim().toLowerCase().slice(0, 100);
-  const p = await buildProposal();
+  const [p, waiting] = await Promise.all([buildProposal(), waitingPages().catch(() => null)]);
 
   const shown = p.shows.filter((s) => {
     if (q && !matches(s, q)) return false;
@@ -60,6 +61,27 @@ async function Model({ searchParams }: { searchParams: Promise<{ view?: string; 
           <Stat label="AniList ids with videos" value={p.stats.anilistIdsWithVideos} />
           <Stat label="Flagged" value={p.stats.flagged} note="includes 'no English title'" />
         </div>
+      </Panel>
+
+      <Panel
+        title="Not in the model yet"
+        desc="Pages whose videos have no episode in the saved shows yet. They play as before; they join a show in a later step."
+      >
+        {waiting == null ? (
+          <p className="text-sm text-gold">Couldn&apos;t read the video rows just now.</p>
+        ) : waiting.length === 0 ? (
+          <p className="text-sm text-jade">None: every video is linked to an episode.</p>
+        ) : (
+          <ul className="flex flex-wrap gap-2 text-sm">
+            {waiting.map((w) => (
+              <li key={w.mediaId}>
+                <Link href={`/anime/${w.mediaId}`} className="rounded-lg border border-white/10 px-2.5 py-1 text-mist/80 hover:text-white">
+                  #{w.mediaId} · {w.rows} {w.rows === 1 ? "video" : "videos"}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
       </Panel>
 
       <div className="flex flex-wrap items-center gap-2">
