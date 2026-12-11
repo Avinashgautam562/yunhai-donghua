@@ -1,6 +1,7 @@
 import { revalidateTag } from "next/cache";
 import { connection } from "next/server";
 import { runImport } from "@/lib/importer";
+import { refreshBangumiCore } from "@/lib/importer/local";
 import { recheckSources } from "@/lib/importer/recheck";
 import { subscribeAll } from "@/lib/importer/websub";
 import {
@@ -58,6 +59,14 @@ export async function GET(req: Request) {
     if (recheck.switchedOff.length || recheck.restored.length)
       revalidateTag(SOURCES_TAG, { expire: 0 });
   }
-  if (run.added) revalidateTag(SOURCES_TAG, { expire: 0 });
-  return Response.json(run);
+  // Yunhai's own show pages: fresh details from Bangumi (episode count, score, poster)
+  const bangumi = await refreshBangumiCore().catch((e) => ({
+    refreshed: 0,
+    linked: 0,
+    errors: [e instanceof Error ? e.message : String(e)],
+  }));
+  if (bangumi.errors.length) run.errors.push(...bangumi.errors);
+  const bangumiChanged = bangumi.refreshed > 0 || bangumi.linked > 0;
+  if (run.added || bangumiChanged) revalidateTag(SOURCES_TAG, { expire: 0 });
+  return Response.json({ ...run, bangumi });
 }

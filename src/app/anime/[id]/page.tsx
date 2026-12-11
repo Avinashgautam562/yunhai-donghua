@@ -88,7 +88,14 @@ async function Detail({
     ],
     ["Studio", m.studios.nodes.map((s) => s.name).join(", ")],
     ["Source", m.source?.replace(/_/g, " ").toLowerCase()],
-    ["Listed by", isLocalId(m.id) ? "Yunhai (not on AniList yet)" : null],
+    [
+      "Listed by",
+      isLocalId(m.id)
+        ? m.externalLinks.some((l) => l.site === "Bangumi")
+          ? "Yunhai (not on AniList yet), details from Bangumi"
+          : "Yunhai (not on AniList yet)"
+        : null,
+    ],
   ];
 
   return (

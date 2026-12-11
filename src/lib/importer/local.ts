@@ -1,5 +1,12 @@
 import "server-only";
 import {
+  findBangumiMatch,
+  getBangumiSubject,
+  isChineseWork,
+  toBangumiInfo,
+  type BangumiInfo,
+} from "../bangumi";
+import {
   isLocalId,
   LOCAL_BASE,
   readLocalShows,
@@ -93,27 +100,41 @@ export async function createLocalShowCore(
   const syn = snip ? synopsisFrom(snip.description) : { text: "", episodes: null };
   const t = snip?.thumbnails;
   const cover = (t?.maxres ?? t?.standard ?? t?.high ?? t?.medium)?.url ?? null;
+  const year = dates[0] ? Number(dates[0].slice(0, 4)) : null;
+  // Bangumi often lists the show when AniList doesn't: take its poster, studio, score and episode count.
+  // Only a clear match is linked, and a Bangumi outage never stops the page being made.
+  const native = input.native?.trim() || name;
+  let bangumi: BangumiInfo | null | undefined;
+  try {
+    const hit = await findBangumiMatch(native, year);
+    if (hit && !shows.some((s) => !s.movedTo && s.bangumi?.id === hit.id)) bangumi = toBangumiInfo(hit);
+  } catch (e) {
+    console.error("[bangumi] match:", e);
+  }
   const episodes = input.episodes ?? syn.episodes;
+  const planned = episodes ?? bangumi?.episodes ?? null;
   const maxEp = Math.max(0, ...group.map((i) => i.episode ?? 0));
   const last = dates.at(-1);
   const recent = last ? Date.now() - Date.parse(last) < 21 * 86400_000 : false;
-  const finished = (episodes != null && maxEp >= episodes) || !recent;
+  const finished = (planned != null && maxEp >= planned) || !recent;
 
   const id = Math.max(LOCAL_BASE, ...shows.map((s) => s.id)) + 1;
   const show: LocalShow = {
     id,
     title: input.title?.trim() || guessEnglish(group.map((i) => i.title ?? ""), name) || name,
-    native: input.native?.trim() || name,
+    native,
     synonyms: [...new Set([name, ...(input.synonyms ?? [])])],
     description: input.description?.trim() || syn.text,
     cover,
     genres: input.genres ?? [],
     status: finished ? "FINISHED" : "RELEASING",
     episodes,
-    year: dates[0] ? Number(dates[0].slice(0, 4)) : null,
+    year,
     channelId: ch.id,
     name,
     createdAt: new Date().toISOString(),
+    ...(bangumi ? { bangumi } : {}),
+    bangumiCheckedAt: new Date().toISOString(),
   };
   await writeLocalShows([...shows, show]);
 
@@ -146,7 +167,8 @@ export async function createLocalShowCore(
     if (!r?.ok?.includes("more left")) break;
   }
   onSaved?.(total);
-  return { ok: `Made “${show.title}” (#${id}). ${msgs.at(-1) ?? ""}`.trim(), id };
+  const from = show.bangumi ? ` Details from Bangumi: ${show.bangumi.name}.` : "";
+  return { ok: `Made “${show.title}” (#${id}).${from} ${msgs.at(-1) ?? ""}`.trim(), id };
 }
 
 /** Edit a Yunhai page's details. */
@@ -207,4 +229,95 @@ export async function moveLocalShowCore(
   show.movedTo = to;
   await writeLocalShows(shows);
   return { ok: `Moved ${rows?.length ?? 0} servers to AniList #${to}.`, moved: rows?.length ?? 0 };
+}
+
+// ── Bangumi (bgm.tv): a second source of show details ──
+
+/** "12345", "https://bgm.tv/subject/12345", "bangumi.tv/subject/12345" → 12345. */
+export function bangumiIdOf(ref: string): number | null {
+  const t = ref.trim();
+  const n = Number(t.match(/(?:bgm\.tv|bangumi\.tv|chii\.in)\/subject\/(\d+)/)?.[1] ?? (/^\d+$/.test(t) ? t : NaN));
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/**
+ * Link a Yunhai page to a Bangumi subject and take its details now (blank: unlink, and don't link it
+ * automatically again).
+ */
+export async function linkBangumiCore(id: number, ref: string): Promise<{ ok?: string; error?: string }> {
+  const shows = await readLocalShows();
+  const i = shows.findIndex((s) => s.id === id && !s.movedTo);
+  if (i === -1) return { error: "No such Yunhai page." };
+  if (!ref.trim()) {
+    shows[i] = { ...shows[i], bangumi: null };
+    await writeLocalShows(shows);
+    return { ok: "Unlinked from Bangumi." };
+  }
+  const bid = bangumiIdOf(ref);
+  if (!bid) return { error: "Enter a Bangumi subject id or a bgm.tv/subject/… link." };
+  const other = shows.find((s) => s.id !== id && !s.movedTo && s.bangumi?.id === bid);
+  if (other) return { error: `That Bangumi entry is already on “${other.title}” (#${other.id}).` };
+  let subject;
+  try {
+    subject = await getBangumiSubject(bid);
+  } catch (e) {
+    return { error: `Bangumi didn't answer (${e instanceof Error ? e.message.slice(0, 80) : e}). Try again later.` };
+  }
+  if (!subject) return { error: `Bangumi has no animation with id ${bid}.` };
+  const note = isChineseWork(subject) ? "" : " (Bangumi doesn't mark it as Chinese: check it's the right show)";
+  shows[i] = { ...shows[i], bangumi: toBangumiInfo(subject), bangumiCheckedAt: new Date().toISOString() };
+  await writeLocalShows(shows);
+  return { ok: `Linked to Bangumi: ${subject.name_cn || subject.name}.${note}` };
+}
+
+const DAY = 86_400_000;
+
+/**
+ * Daily (from the cron): refresh each linked page's Bangumi details (episode count, score, poster), and look
+ * for a clear Bangumi match for pages never linked, once a week each. Never throws: a Bangumi outage just
+ * leaves the details as they were.
+ */
+export async function refreshBangumiCore(): Promise<{ refreshed: number; linked: number; errors: string[] }> {
+  const shows = await readLocalShows();
+  const out = { refreshed: 0, linked: 0, errors: [] as string[] };
+  let changed = false;
+  for (const s of shows) {
+    if (s.movedTo || s.bangumi === null) continue;
+    try {
+      if (s.bangumi) {
+        if (Date.now() - Date.parse(s.bangumi.fetchedAt) < DAY - 3_600_000) continue;
+        const subject = await getBangumiSubject(s.bangumi.id);
+        if (subject) {
+          s.bangumi = toBangumiInfo(subject);
+          out.refreshed++;
+          changed = true;
+        }
+      } else {
+        if (s.bangumiCheckedAt && Date.now() - Date.parse(s.bangumiCheckedAt) < 7 * DAY) continue;
+        s.bangumiCheckedAt = new Date().toISOString();
+        changed = true;
+        const hit = await findBangumiMatch(s.native || s.name, s.year);
+        if (hit && !shows.some((x) => !x.movedTo && x.bangumi?.id === hit.id)) {
+          s.bangumi = toBangumiInfo(hit);
+          out.linked++;
+        }
+      }
+    } catch (e) {
+      out.errors.push(`Bangumi, ${s.title}: ${e instanceof Error ? e.message.slice(0, 80) : e}`);
+      if (out.errors.length >= 3) break; // Bangumi is down: try again tomorrow
+    }
+  }
+  if (changed) {
+    // re-read so an admin edit made meanwhile isn't lost; only the Bangumi fields come from this run
+    const fresh = await readLocalShows();
+    const byId = new Map(shows.map((s) => [s.id, s]));
+    await writeLocalShows(
+      fresh.map((f) => {
+        const s = byId.get(f.id);
+        if (!s || f.bangumi === null) return f;
+        return { ...f, bangumi: s.bangumi, bangumiCheckedAt: s.bangumiCheckedAt };
+      }),
+    );
+  }
+  return out;
 }

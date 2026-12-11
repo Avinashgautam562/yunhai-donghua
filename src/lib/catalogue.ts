@@ -1,7 +1,7 @@
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { gql, type Media } from "./anilist";
-import { getLocalShows, isLocalId, toMedia } from "./local-shows";
+import { getLocalShows, isLocalId, namesOf, toMedia } from "./local-shows";
 import { initialsOf } from "./pinyin";
 import { getSourceIndex, SOURCES_TAG } from "./sources";
 
@@ -39,7 +39,7 @@ export async function getCatalogue(): Promise<CatalogueShow[]> {
   // Yunhai's own pages, with their extra names
   const local: CatalogueShow[] = (await getLocalShows())
     .filter((s) => !s.movedTo && all.includes(s.id))
-    .map((s) => ({ ...toMedia(s), synonyms: s.synonyms }));
+    .map((s) => ({ ...toMedia(s), synonyms: namesOf(s) }));
   const chunks: number[][] = [];
   for (let i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50));
   // one request at a time: all at once trips AniList's rate limit

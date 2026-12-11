@@ -685,6 +685,19 @@ export async function updateLocalShow(
   return r;
 }
 
+/** Link a Yunhai page to its Bangumi entry for poster, studio, score and episode count (blank: unlink). */
+export async function linkBangumi(
+  _: ImportFormState,
+  form: FormData,
+): Promise<ImportFormState> {
+  await requireAdmin();
+  const { linkBangumiCore } = await import("@/lib/importer/local");
+  const r = await linkBangumiCore(Number(form.get("id")), String(form.get("bangumi") ?? ""));
+  updateTag(SOURCES_TAG);
+  refresh();
+  return r;
+}
+
 /** AniList has the show now: move a Yunhai page's episodes there (the page redirects). */
 export async function moveLocalShow(
   _: ImportFormState,

@@ -1,6 +1,7 @@
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import type { Media, MediaDetail } from "./anilist";
+import { bangumiUrl, type BangumiInfo } from "./bangumi";
 import { metaGet, metaSet } from "./importer/state";
 import { SOURCES_TAG } from "./sources";
 
@@ -36,6 +37,13 @@ export type LocalShow = {
   createdAt: string;
   /** Moved to this AniList id: the page redirects there. */
   movedTo?: number;
+  /**
+   * Details from Bangumi (bgm.tv), when the page is linked to a Bangumi subject: a snapshot taken when it was
+   * linked and refreshed daily. They fill what the fields above leave blank; the admin's own entries win.
+   */
+  bangumi?: BangumiInfo | null;
+  /** Last automatic look for a Bangumi match (weekly while there is none). */
+  bangumiCheckedAt?: string;
 };
 
 const KEY = "local_shows";
@@ -61,34 +69,57 @@ export async function getLocalShows(): Promise<LocalShow[]> {
   }
 }
 
+const isYouTubeThumb = (url: string | null) => Boolean(url && /^https:\/\/(img\.youtube\.com|i\.ytimg\.com)\//.test(url));
+
+/**
+ * Cover and banner: an admin-set cover wins. A YouTube thumbnail (made automatically, landscape) gives way to
+ * Bangumi's portrait poster and becomes the banner instead.
+ */
+function artOf(s: LocalShow): { cover: string | null; banner: string | null } {
+  const poster = s.bangumi?.cover ?? null;
+  if (poster && (!s.cover || isYouTubeThumb(s.cover))) return { cover: poster, banner: s.cover };
+  return { cover: s.cover ?? poster, banner: null };
+}
+
+/** Every name the show goes by, for search: the admin's, then Bangumi's. */
+export function namesOf(s: LocalShow): string[] {
+  const b = s.bangumi;
+  return [...new Set([...s.synonyms, ...(b ? [b.name, ...b.aliases] : [])].filter(Boolean))];
+}
+
 export function toMedia(s: LocalShow): Media {
+  const b = s.bangumi ?? null;
+  const { cover, banner } = artOf(s);
   return {
     id: s.id,
-    title: { english: s.title || null, romaji: null, native: s.native || null },
-    coverImage: { extraLarge: s.cover, large: s.cover, color: null },
-    bannerImage: null,
-    genres: s.genres,
-    averageScore: null,
-    popularity: null,
-    episodes: s.episodes,
+    title: { english: s.title || null, romaji: null, native: s.native || b?.name || null },
+    coverImage: { extraLarge: cover, large: cover, color: null },
+    bannerImage: banner,
+    genres: s.genres.length ? s.genres : (b?.genres ?? []),
+    averageScore: b?.score ?? null,
+    popularity: b?.members ?? null,
+    episodes: s.episodes ?? b?.episodes ?? null,
     status: s.status,
-    format: "ONA",
+    format: b?.format ?? "ONA",
     season: null,
-    seasonYear: s.year,
-    studios: { nodes: [] },
+    seasonYear: b?.startDate.year ?? s.year,
+    studios: { nodes: (b?.studios ?? []).map((name) => ({ name })) },
     nextAiringEpisode: null,
-    description: s.description || null,
+    description: s.description || b?.summary || null,
   };
 }
 
 export function toDetail(s: LocalShow): MediaDetail & { recentEpisodes: { episode: number; airingAt: number }[] } {
+  const b = s.bangumi ?? null;
   return {
     ...toMedia(s),
-    startDate: { year: s.year, month: null, day: null },
+    startDate: b?.startDate.year ? b.startDate : { year: s.year, month: null, day: null },
     duration: null,
     source: null,
     trailer: null,
-    externalLinks: [],
+    externalLinks: b
+      ? [{ url: bangumiUrl(b.id), site: "Bangumi", type: "INFO", language: null, color: null }]
+      : [],
     characters: { edges: [] },
     recommendations: { nodes: [] },
     recentEpisodes: [],

@@ -25,6 +25,7 @@ import {
   createLocalShow,
   updateLocalShow,
   moveLocalShow,
+  linkBangumi,
 } from "./actions";
 import type { LocalShow } from "@/lib/local-shows";
 
@@ -835,6 +836,8 @@ export function MakeLocalShowForm({
 export function LocalShowEditor({ show }: { show: LocalShow }) {
   const [state, action, pending] = useActionState(updateLocalShow, null);
   const [moveState, move, moving] = useActionState(moveLocalShow, null);
+  const [bgmState, link, linking] = useActionState(linkBangumi, null);
+  const bgm = show.bangumi;
   return (
     <div className="space-y-6">
       <form action={action} className="space-y-3">
@@ -876,6 +879,38 @@ export function LocalShowEditor({ show }: { show: LocalShow }) {
           </button>
           <Message state={state} />
         </div>
+      </form>
+
+      <form action={link} className="space-y-2 rounded-xl border border-white/10 p-3">
+        <input type="hidden" name="id" value={show.id} />
+        <p className="text-sm text-mist/70">
+          {bgm ? (
+            <>
+              Details from Bangumi: <span className="text-mist">{bgm.nameCn || bgm.name}</span>
+              {bgm.startDate.year ? ` (${bgm.startDate.year})` : ""}, last read{" "}
+              {new Date(bgm.fetchedAt).toLocaleDateString("en-GB")}. Your own entries above always win; Bangumi
+              fills the rest (poster, studio, score, episode count, year).
+            </>
+          ) : (
+            <>
+              Not linked to Bangumi (bgm.tv). Bangumi lists many donghua AniList doesn&apos;t: link the page to fill
+              in its poster, studio, score and episode count.
+            </>
+          )}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            name="bangumi"
+            defaultValue={bgm ? `https://bgm.tv/subject/${bgm.id}` : ""}
+            placeholder="Bangumi id or bgm.tv/subject/… link (blank: unlink)"
+            aria-label="Bangumi id or link"
+            className={`${rowInputCls} w-80 py-1.5`}
+          />
+          <button disabled={linking} className={btnCls}>
+            {linking ? "Reading Bangumi…" : bgm ? "Re-read or change" : "Link"}
+          </button>
+        </div>
+        <Message state={bgmState} />
       </form>
 
       <form action={move} className="space-y-2 rounded-xl border border-white/10 p-3">
