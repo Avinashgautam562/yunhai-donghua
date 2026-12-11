@@ -8,6 +8,7 @@ const TABS = [
   { href: "/admin/servers", label: "Servers", glyph: "源" },
   { href: "/admin/coverage", label: "Coverage", glyph: "集" },
   { href: "/admin/import", label: "Import", glyph: "引" },
+  { href: "/admin/model", label: "Shows", glyph: "季" },
   { href: "/admin/users", label: "Users", glyph: "人" },
 ];
 
