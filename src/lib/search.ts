@@ -28,14 +28,14 @@ export type BrowseQuery = BrowseFilter & { page: number; playable: boolean };
 
 const STATUS_OF: Record<BrowseStatus, string> = BROWSE_STATUSES;
 
-/** Shows on Yunhai only: filtered, sorted and paged here from the cached catalogue, no AniList request. */
+/**
+ * Shows on Yunhai only, one card per show (seasons merged), filtered, sorted and paged here: no AniList request
+ * beyond the cached catalogue, which only adds genres and scores. Without it, the shows still list from the database.
+ */
 async function browsePlayable(f: BrowseQuery): Promise<SearchResult> {
-  const catalogue = await getCatalogue().catch((e) => {
-    console.error("[search] catalogue:", e);
-    return null;
-  });
-  if (!catalogue) return { results: [], total: 0, hasNextPage: false, failed: true };
-  let list: Media[] = f.q ? matchCatalogue(catalogue, f.q) : [...catalogue];
+  const { entries } = await searchEntries(true);
+  if (!entries.length) return { results: [], total: 0, hasNextPage: false, failed: true };
+  let list: Media[] = f.q ? matchCatalogue(entries, f.q) : [...entries];
   if (f.genre) list = list.filter((m) => m.genres.includes(f.genre));
   if (f.status) list = list.filter((m) => m.status === STATUS_OF[f.status as BrowseStatus]);
   const sort = f.sort || (f.q ? "" : "popular");
