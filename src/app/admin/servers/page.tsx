@@ -1,15 +1,18 @@
 import Link from "next/link";
 import Form from "next/form";
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
-import { titleOf } from "@/lib/format";
 import {
   adminDataEnabled,
-  allSources,
   checkSources,
-  getMediaMany,
+  countRows,
+  pageNames,
   relative,
+  slimSources,
 } from "@/lib/admin-data";
+import { readLastRecheck } from "@/lib/importer/state";
+import { adminDb, type SourceRow } from "@/lib/sources";
 import { PROVIDERS, PROVIDER_META, isProvider } from "@/lib/providers/meta";
 import {
   deleteSource,
@@ -18,7 +21,7 @@ import {
   toggleSource,
 } from "../actions";
 import { inputCls } from "../forms";
-import { Cover, Panel, Pill, Stat, STATUS } from "../ui";
+import { Cover, Pager, pageParam, Panel, Pill, SetupNote, Stat, STATUS } from "../ui";
 
 export const metadata = { title: "Servers · Admin", robots: { index: false } };
 
@@ -26,27 +29,25 @@ const STATES = {
   all: "All",
   on: "Switched on",
   off: "Switched off",
-  broken: "Broken",
-  unknown: "Can't verify",
+  rechecked: "Switched off by the re-check",
 } as const;
 type State = keyof typeof STATES;
+const PER_PAGE = 50;
 
 export default function ServersPage(props: PageProps<"/admin/servers">) {
   return (
     <main className="mx-auto mt-8 max-w-[1100px] px-3 sm:px-6">
-      <Suspense
-        fallback={
-          <p className="text-mist/50">
-            Checking every link… (can take a few seconds)
-          </p>
-        }
-      >
+      <Suspense fallback={<p className="text-mist/50">Loading servers…</p>}>
         <Servers searchParams={props.searchParams} />
       </Suspense>
     </main>
   );
 }
 
+/**
+ * One page of servers at a time, filtered and counted by the database. Only the servers on screen get a live
+ * link check; the daily re-check (YouTube's API, every server) is what switches broken ones off.
+ */
 async function Servers({
   searchParams,
 }: {
@@ -63,90 +64,98 @@ async function Servers({
   const state: State = one("state") in STATES ? (one("state") as State) : "all";
   const provider = isProvider(one("provider")) ? one("provider") : "";
   const show = Number(one("show")) || 0;
+  const askedPage = pageParam(sp.page);
 
-  const rows = await checkSources(await allSources());
-  const media = await getMediaMany(rows.map((r) => r.media_id));
-  const name = (id: number) => {
-    const m = media.get(id);
-    return m ? titleOf(m) : `AniList #${id}`;
-  };
+  const db = adminDb();
+  let q = db.from("episode_sources").select("*", { count: "exact" });
+  if (show) q = q.eq("media_id", show);
+  if (provider) q = q.eq("provider", provider);
+  if (state === "on") q = q.eq("is_active", true);
+  if (state === "off") q = q.eq("is_active", false);
+  if (state === "rechecked") q = q.not("off_reason", "is", null);
+  q = show
+    ? q.order("episode", { ascending: false }).order("sort_order")
+    : q.order("created_at", { ascending: false }).order("id");
+  const from = (askedPage - 1) * PER_PAGE;
 
+  const [list, on, off, rechecked, slim, last] = await Promise.all([
+    q.range(from, from + PER_PAGE - 1),
+    countRows("episode_sources", (x) => x.eq("is_active", true)),
+    countRows("episode_sources", (x) => x.eq("is_active", false)),
+    countRows("episode_sources", (x) => x.not("off_reason", "is", null)),
+    slimSources(),
+    readLastRecheck().catch(() => null),
+  ]);
+  if (list.error) return <SetupNote error={list.error.message} />;
+  const total = list.count ?? 0;
+  const pages = Math.max(1, Math.ceil(total / PER_PAGE));
+  const page = Math.min(askedPage, pages);
+  if (page < askedPage) {
+    const u = new URLSearchParams();
+    for (const [k, v] of Object.entries(sp)) if (typeof v === "string" && k !== "page") u.set(k, v);
+    if (page > 1) u.set("page", String(page));
+    redirect(`/admin/servers${u.size ? `?${u}` : ""}`);
+  }
+  const rows = await checkSources((list.data ?? []) as SourceRow[]);
+  const pageIds = [...new Set(slim.map((r) => r.media_id))];
+  const names = await pageNames(pageIds);
+  const name = (id: number) => names.get(id)?.name ?? `#${id}`;
   const broken = rows.filter((r) => r.is_active && r.status === "unavailable");
-  const counts = {
-    on: rows.filter((r) => r.is_active).length,
-    off: rows.filter((r) => !r.is_active).length,
-    broken: rows.filter((r) => r.status === "unavailable").length,
-    unknown: rows.filter((r) => r.status === "unknown").length,
+  const showOptions = pageIds.sort((a, b) => name(a).localeCompare(name(b)));
+  const href = (n: number) => {
+    const u = new URLSearchParams();
+    if (show) u.set("show", String(show));
+    if (provider) u.set("provider", provider);
+    if (state !== "all") u.set("state", state);
+    if (n > 1) u.set("page", String(n));
+    const qs = u.toString();
+    return `/admin/servers${qs ? `?${qs}` : ""}`;
   };
-
-  const shown = rows
-    .filter((r) => (show ? r.media_id === show : true))
-    .filter((r) => (provider ? r.provider === provider : true))
-    .filter((r) =>
-      state === "on"
-        ? r.is_active
-        : state === "off"
-          ? !r.is_active
-          : state === "broken"
-            ? r.status === "unavailable"
-            : state === "unknown"
-              ? r.status === "unknown"
-              : true,
-    )
-    .sort(
-      (a, b) =>
-        name(a.media_id).localeCompare(name(b.media_id)) ||
-        b.episode - a.episode,
-    );
-  const showOptions = [...new Set(rows.map((r) => r.media_id))].sort((a, b) =>
-    name(a).localeCompare(name(b)),
-  );
 
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="Switched on" value={on} href="/admin/servers?state=on" />
+        <Stat label="Switched off" value={off} href="/admin/servers?state=off" />
         <Stat
-          label="Switched on"
-          value={counts.on}
-          href="/admin/servers?state=on"
-        />
-        <Stat
-          label="Switched off"
-          value={counts.off}
-          href="/admin/servers?state=off"
-        />
-        <Stat
-          label="Broken"
+          label="Off by the re-check"
           value={
-            <span className={counts.broken ? "text-cinnabar" : undefined}>
-              {counts.broken}
+            <span className={rechecked ? "text-cinnabar" : undefined}>
+              {rechecked}
             </span>
           }
-          note="Provider says gone or private"
-          href="/admin/servers?state=broken"
+          note="Video gone, private or blocked"
+          href="/admin/servers?state=rechecked"
         />
         <Stat
-          label="Can't verify"
-          value={counts.unknown}
-          note="OK.ru has no public check"
-          href="/admin/servers?state=unknown"
+          label="Last re-check"
+          value={last ? relative(last.at) : "never"}
+          note={
+            last
+              ? `${last.checked} servers looked up · ${last.switchedOff.length} switched off`
+              : "Runs daily after the import"
+          }
+          href="/admin/import#recheck"
         />
       </div>
 
       <Panel
         title="All episode servers"
-        desc="Every server on the site. Link checks are remembered for an hour; re-check to ask every provider again."
+        desc="Newest first, 50 per page. The servers on this page get a live link check (remembered for an hour); every server is looked up by the daily re-check."
         action={
           <div className="flex flex-wrap gap-2">
             <form action={recheckLinks}>
               <button className="rounded-lg border border-jade/40 px-3 py-1.5 text-xs font-bold text-jade hover:bg-jade hover:text-ink">
-                Re-check all links
+                Re-check this page&apos;s links
               </button>
             </form>
             {broken.length > 0 && (
               <form action={switchOffBroken}>
+                {broken.map((r) => (
+                  <input key={r.id} type="hidden" name="source" value={r.id} />
+                ))}
                 <button className="rounded-lg bg-cinnabar px-3 py-1.5 text-xs font-bold text-white hover:brightness-110">
-                  Switch off {broken.length} broken
+                  Switch off {broken.length} broken on this page
                 </button>
               </form>
             )}
@@ -186,20 +195,21 @@ async function Servers({
         </Form>
 
         <p className="mb-2 text-xs text-mist/50">
-          {shown.length} of {rows.length} servers
-          {shown.length > 300 ? " · showing the first 300" : ""}
+          {total.toLocaleString("en-GB")} {total === 1 ? "server" : "servers"}
+          {total > PER_PAGE
+            ? ` · ${(page - 1) * PER_PAGE + 1}–${Math.min(page * PER_PAGE, total)} shown`
+            : ""}
         </p>
-        {shown.length ? (
+        {rows.length ? (
           <ul className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06]">
-            {shown.slice(0, 300).map((r) => {
-              const m = media.get(r.media_id);
+            {rows.map((r) => {
               const st = STATUS[r.status];
               return (
                 <li
                   key={r.id}
                   className={`flex flex-wrap items-center gap-3 p-3 ${r.is_active ? "" : "opacity-60"}`}
                 >
-                  <Cover src={m?.coverImage.large} w={28} />
+                  <Cover src={names.get(r.media_id)?.cover} w={28} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm text-white/90">
                       <Link
@@ -257,11 +267,12 @@ async function Servers({
           </ul>
         ) : (
           <p className="text-sm text-mist/50">
-            {rows.length
+            {on + off
               ? "No servers match these filters."
               : "No servers yet. Add them from a show's page."}
           </p>
         )}
+        <Pager page={page} pages={pages} href={href} />
       </Panel>
     </div>
   );

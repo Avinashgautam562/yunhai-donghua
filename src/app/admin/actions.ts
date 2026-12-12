@@ -11,9 +11,9 @@ import {
   requireAdmin,
 } from "@/lib/auth";
 import { STORE_TAG, updateStore } from "@/lib/store";
-import { adminDb, sourcesAdminEnabled, SOURCES_TAG } from "@/lib/sources";
+import { adminDb, sourcesAdminEnabled, SOURCES_TAG, type SourceRow } from "@/lib/sources";
 import { adapterFor, AVAILABILITY_TAG } from "@/lib/providers";
-import { allSources, checkSources, getUser } from "@/lib/admin-data";
+import { checkSources, getUser } from "@/lib/admin-data";
 import { runImport, saveImported, shiftKey } from "@/lib/importer";
 import { IMPORT_CHANNELS } from "@/lib/importer/channels";
 import { parseTitleFor } from "@/lib/importer/parse";
@@ -304,12 +304,21 @@ export async function recheckLinks() {
   updateTag(SOURCES_TAG);
 }
 
-/** Switch off every active source whose provider says the video is gone or private. */
-export async function switchOffBroken(): Promise<void> {
+/**
+ * Switch off the listed servers (the Servers page sends the ones on screen) whose provider says the video is gone
+ * or private: each is checked again first. Every server is covered daily by the re-check anyway.
+ */
+export async function switchOffBroken(form: FormData): Promise<void> {
   await requireAdmin();
-  const checked = await checkSources(
-    (await allSources()).filter((r) => r.is_active),
-  );
+  const ids = form.getAll("source").map(String).filter(Boolean).slice(0, 200);
+  if (!ids.length) return;
+  const { data, error } = await adminDb()
+    .from("episode_sources")
+    .select("*")
+    .in("id", ids)
+    .eq("is_active", true);
+  if (error || !data?.length) return;
+  const checked = await checkSources(data as SourceRow[]);
   const broken = checked
     .filter((r) => r.status === "unavailable")
     .map((r) => r.id);
