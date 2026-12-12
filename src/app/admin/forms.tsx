@@ -27,6 +27,7 @@ import {
   moveLocalShow,
   linkBangumi,
   fixModelLinks,
+  updateModelShow,
 } from "./actions";
 import type { LocalShow } from "@/lib/local-shows";
 
@@ -953,5 +954,58 @@ export function FixModelLinksButton({ count }: { count: number }) {
       </button>
       <Message state={state} />
     </form>
+  );
+}
+
+export type EditableShow = {
+  id: number;
+  titleEn: string | null;
+  titleZh: string;
+  titlePinyin: string | null;
+  status: string | null;
+  posterUrl: string | null;
+};
+
+/** Edit a saved show's names, status and poster, folded under an "Edit" toggle on the Shows tab. */
+export function ModelShowEditor({ show }: { show: EditableShow }) {
+  const [state, action, pending] = useActionState(updateModelShow, null);
+  return (
+    <details className="mt-3 group">
+      <summary className="cursor-pointer select-none text-xs font-semibold text-jade hover:text-white">Edit</summary>
+      <form action={action} className="mt-3 space-y-3">
+        <input type="hidden" name="id" value={show.id} />
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="English name" hint="Blank: the pinyin or Chinese name is shown">
+            <input name="title_en" defaultValue={show.titleEn ?? ""} maxLength={300} className={inputCls} />
+          </Field>
+          <Field label="Chinese name">
+            <input name="title_zh" defaultValue={show.titleZh} maxLength={300} required className={inputCls} />
+          </Field>
+          <Field label="Pinyin">
+            <input name="title_pinyin" defaultValue={show.titlePinyin ?? ""} maxLength={300} className={inputCls} />
+          </Field>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-[180px_1fr]">
+          <Field label="Status">
+            <select name="status" defaultValue={show.status ?? ""} className={inputCls}>
+              <option value="">Not set</option>
+              <option value="airing">Airing</option>
+              <option value="finished">Finished</option>
+              <option value="upcoming">Upcoming</option>
+              <option value="hiatus">On hiatus</option>
+            </select>
+          </Field>
+          <Field label="Poster URL" hint="An image on AniList, Bangumi (lain.bgm.tv) or a YouTube thumbnail. Blank: no poster.">
+            <input name="poster_url" defaultValue={show.posterUrl ?? ""} maxLength={1000} className={inputCls} />
+          </Field>
+        </div>
+        <div className="flex items-center gap-3">
+          <button disabled={pending} className={btnCls}>
+            {pending ? "Saving…" : "Save"}
+          </button>
+          <Message state={state} />
+        </div>
+      </form>
+    </details>
   );
 }

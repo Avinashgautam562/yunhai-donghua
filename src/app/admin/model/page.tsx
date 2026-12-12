@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { requireAdmin } from "@/lib/auth";
 import { waitingPages } from "@/lib/model/link";
 import { checkConsistency, type ConsistencyReport } from "@/lib/model/consistency";
-import { FixModelLinksButton } from "../forms";
+import { FixModelLinksButton, ModelShowEditor } from "../forms";
 import { buildProposal, type ProposedShow } from "@/lib/model/propose";
 import { getAllModelShows, showName, type ModelShow } from "@/lib/model/read";
 import { normName } from "@/lib/importer/parse";
@@ -211,6 +211,17 @@ function SavedShowCard({ show: s }: { show: ModelShow }) {
               </li>
             ))}
           </ul>
+          <ModelShowEditor
+            key={`${s.titleEn}|${s.titleZh}|${s.titlePinyin}|${s.status}|${s.posterUrl}`}
+            show={{
+              id: s.id,
+              titleEn: s.titleEn,
+              titleZh: s.titleZh,
+              titlePinyin: s.titlePinyin,
+              status: s.status,
+              posterUrl: s.posterUrl,
+            }}
+          />
         </div>
       </div>
     </li>

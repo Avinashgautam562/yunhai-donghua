@@ -133,10 +133,16 @@ export async function getAllModelShows(): Promise<ModelShow[]> {
   "use cache";
   cacheTag(MODEL_TAG);
   cacheLife("hours");
-  const { data, error } = await publicDb().from("shows").select(SHOW_COLUMNS).order("id").range(0, 4999);
-  if (error) throw new Error(`shows: ${error.message}`);
+  // Supabase sends at most 1,000 rows a request: read in pages until a short one.
+  const rows: ShowRow[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await publicDb().from("shows").select(SHOW_COLUMNS).order("id").range(from, from + 999);
+    if (error) throw new Error(`shows: ${error.message}`);
+    rows.push(...(data as ShowRow[]));
+    if (data.length < 1000) break;
+  }
   const pages = await pageIds();
-  return (data as ShowRow[]).map((row) => toModelShow(row, pages));
+  return rows.map((row) => toModelShow(row, pages));
 }
 
 /** The show's name for titles: English, else pinyin, else Chinese. */

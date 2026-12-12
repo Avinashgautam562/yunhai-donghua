@@ -759,3 +759,65 @@ export async function fixModelLinks(
     ok: `Re-linked ${l.linked} of ${cleared} videos${l.newEpisodes ? ` (${l.newEpisodes} new episodes)` : ""}${waiting ? `; ${waiting} wait for their page to join the model` : ""}.`,
   };
 }
+
+/** Poster hosts next/image may load (next.config.ts remotePatterns). */
+const POSTER_HOSTS: [string, RegExp][] = [
+  ["s4.anilist.co", /^\/file\/anilistcdn\//],
+  ["lain.bgm.tv", /^\/(pic|r)\//],
+  ["img.youtube.com", /^\/vi\//],
+  ["i.ytimg.com", /^\/vi\//],
+];
+const SHOW_STATUSES = ["airing", "finished", "upcoming", "hiatus"] as const;
+
+/** Edit a saved show's names, status and poster (the shows table). The URL slug never changes. */
+export async function updateModelShow(_: FormState, form: FormData): Promise<FormState> {
+  await requireAdmin();
+  const id = int(form.get("id"));
+  if (!(id > 0)) return { error: "Bad show id." };
+  const text = (k: string) => String(form.get(k) ?? "").replace(/\s+/g, " ").trim();
+  const titleEn = text("title_en");
+  const titleZh = text("title_zh");
+  const pinyin = text("title_pinyin");
+  const status = text("status");
+  const poster = text("poster_url");
+  if (!titleZh) return { error: "The Chinese name can't be empty." };
+  if ([titleEn, titleZh, pinyin].some((t) => t.length > 300)) return { error: "Names can be at most 300 characters." };
+  if (status && !(SHOW_STATUSES as readonly string[]).includes(status)) return { error: "Pick a status from the list." };
+  if (poster) {
+    let u: URL | null = null;
+    try {
+      u = new URL(poster);
+    } catch {}
+    const ok = u?.protocol === "https:" && POSTER_HOSTS.some(([h, p]) => u.hostname === h && p.test(u.pathname));
+    if (!ok || poster.length > 1000)
+      return { error: "The poster must be an https image on AniList, Bangumi or a YouTube thumbnail." };
+  }
+
+  const db = adminDb();
+  const { data, error } = await db
+    .from("shows")
+    .update({
+      title_en: titleEn || null,
+      title_zh: titleZh,
+      title_pinyin: pinyin || null,
+      status: status || null,
+      poster_url: poster || null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", id)
+    .select("id");
+  if (error) return { error: `Couldn't save: ${error.message}` };
+  if (!data?.length) return { error: "That show no longer exists." };
+
+  // Keep the new names searchable; old names stay as aliases too.
+  const aliases = [
+    titleEn && { show_id: id, alias: titleEn, kind: "en" },
+    { show_id: id, alias: titleZh, kind: "zh" },
+    pinyin && { show_id: id, alias: pinyin, kind: "pinyin" },
+  ].filter(Boolean);
+  const a = await db.from("show_aliases").upsert(aliases, { onConflict: "show_id,alias", ignoreDuplicates: true });
+
+  updateTag(MODEL_TAG);
+  refresh();
+  return a.error ? { ok: `Saved, but the search names weren't updated: ${a.error.message}` } : { ok: "Saved." };
+}
