@@ -241,16 +241,4 @@ export async function getAdminSources(mediaId: number) {
 }
 
 /** Admin dashboard: number of sources per show. */
-export async function getAdminSourceCounts(): Promise<Record<number, number>> {
-  if (!sourcesAdminEnabled) return {};
-  const { data } = await adminDb()
-    .from("episode_sources")
-    .select("media_id")
-    .limit(20000);
-  const out: Record<number, number> = {};
-  for (const r of data ?? [])
-    out[r.media_id as number] = (out[r.media_id as number] ?? 0) + 1;
-  return out;
-}
-
 export const providerName = (p: ProviderId) => PROVIDER_META[p].name;

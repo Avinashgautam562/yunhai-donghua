@@ -10,23 +10,23 @@ import {
 } from "@/lib/anilist";
 import { requireAdmin } from "@/lib/auth";
 import { getStore, nowSeconds } from "@/lib/store";
-import { getAdminSourceCounts } from "@/lib/sources";
 import { titleOf } from "@/lib/format";
 import { SectionTitle } from "@/components/ui";
 import { inputCls } from "./forms";
-import { readImports, readSettings } from "@/lib/importer/state";
-import { Bars, Panel, SetupNote, Stat } from "./ui";
+import { countItems, readRuns, readSettings } from "@/lib/importer/state";
+import { Bars, Pager, pageParam, Panel, SetupNote, Stat } from "./ui";
 import {
   adminDataEnabled,
   allBookmarks,
   allHistory,
-  allSources,
   daysAgo,
   listUsers,
+  slimSources,
 } from "@/lib/admin-data";
 import { PROVIDER_META } from "@/lib/providers/meta";
 
 export const metadata = { title: "Admin", robots: { index: false } };
+const EDITS_PER_PAGE = 24;
 
 export default function AdminPage(props: PageProps<"/admin">) {
   return (
@@ -81,15 +81,25 @@ async function Dashboard({
   const sp = await searchParams;
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 80) : "";
 
-  const [home, store, sourceCounts] = await Promise.all([
+  const [home, store, slim] = await Promise.all([
     getHomeData(),
     getStore(),
-    getAdminSourceCounts(),
+    adminDataEnabled ? slimSources().catch(() => []) : [],
   ]);
+  const sourceCounts: Record<number, number> = {};
+  for (const r of slim) sourceCounts[r.media_id] = (sourceCounts[r.media_id] ?? 0) + 1;
+  // your own edits (schedule, offset) first, then the shows with the most servers; 24 per page
+  const edited = (id: number) => Boolean(store.shows[id]?.schedule || store.shows[id]?.offset);
   const curatedIds = [
     ...new Set([...Object.keys(store.shows), ...Object.keys(sourceCounts)]),
-  ].map(Number);
-  const curated = await getMediaBatch(curatedIds);
+  ]
+    .map(Number)
+    .sort((a, b) => Number(edited(b)) - Number(edited(a)) || (sourceCounts[b] ?? 0) - (sourceCounts[a] ?? 0) || a - b);
+  const editPages = Math.max(1, Math.ceil(curatedIds.length / EDITS_PER_PAGE));
+  const editPage = pageParam(sp.edits, editPages);
+  const shownIds = curatedIds.slice((editPage - 1) * EDITS_PER_PAGE, editPage * EDITS_PER_PAGE);
+  const byId = new Map((await getMediaBatch(shownIds)).map((m) => [m.id, m]));
+  const curated = shownIds.map((id) => byId.get(id)).filter((m): m is Media => Boolean(m));
   const needsTimes = home.releasing.filter(
     (m) => !m.nextAiringEpisode && !store.shows[m.id]?.schedule,
   );
@@ -162,10 +172,14 @@ async function Dashboard({
         </div>
       </section>
 
-      <section>
-        <h2 className="mb-4 font-display text-2xl font-bold text-white">
+      <section id="edits">
+        <h2 className="mb-1 font-display text-2xl font-bold text-white">
           Your edits
         </h2>
+        <p className="mb-4 text-sm text-mist/55">
+          {curatedIds.length} shows: manual schedules and offsets first, then
+          the most servers.
+        </p>
         <div className="grid gap-2 sm:grid-cols-2">
           {curated.length ? (
             curated.map((m) => {
@@ -184,6 +198,17 @@ async function Dashboard({
             </p>
           )}
         </div>
+        <Pager
+          page={editPage}
+          pages={editPages}
+          href={(n) => {
+            const u = new URLSearchParams();
+            if (q) u.set("q", q);
+            if (n > 1) u.set("edits", String(n));
+            const qs = u.toString();
+            return `/admin${qs ? `?${qs}` : ""}#edits`;
+          }}
+        />
       </section>
     </div>
   );
@@ -203,24 +228,24 @@ async function Overview() {
       listUsers(),
       allBookmarks(),
       allHistory(),
-      allSources(),
+      slimSources(),
     ]);
   } catch (e) {
     return <SetupNote error={e} />;
   }
   const [users, bookmarks, history, sources] = data;
-  // import notifications: new episodes since the import page was last opened
-  const [imports, importSettings] = await Promise.all([
-    readImports().catch(() => null),
-    readSettings().catch(() => null),
-  ]);
-  const importItems = imports ? Object.values(imports.items) : [];
-  const seenAt = importSettings?.seenAt ?? "";
-  const newEpisodes = importItems.filter(
-    (i) => i.status === "added" && i.updatedAt > seenAt,
-  ).length;
-  const toReview = importItems.filter((i) => i.status === "pending").length;
-  const lastImport = imports?.runs.at(-1);
+  // import notifications: new episodes since the import page was last opened (counted by the database)
+  const imports = await readSettings()
+    .then(async (settings) => {
+      const [newEpisodes, toReview, { runs }] = await Promise.all([
+        countItems("added", { since: settings.seenAt }),
+        countItems("pending"),
+        readRuns(),
+      ]);
+      return { newEpisodes, toReview, lastImport: runs.at(-1) };
+    })
+    .catch(() => null);
+  const { newEpisodes = 0, toReview = 0, lastImport = undefined } = imports ?? {};
 
   const newWeek = users.filter((u) => daysAgo(u.createdAt) <= 7).length;
   const activeWeek = users.filter((u) => daysAgo(u.lastSignInAt) <= 7).length;
