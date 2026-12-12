@@ -1,11 +1,14 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { requireAdmin } from "@/lib/auth";
-import { allSources, relative } from "@/lib/admin-data";
+import { pageNames, relative, slimSources } from "@/lib/admin-data";
 import { IMPORT_CHANNELS } from "@/lib/importer/channels";
 import { hasYoutubeKey } from "@/lib/importer";
 import {
-  readImports,
+  allItemsWith,
+  countItems,
+  listItems,
+  readRuns,
   readInstant,
   readLastRecheck,
   readSettings,
@@ -31,7 +34,7 @@ import {
   RecheckButtons,
   RunImportButton,
 } from "../forms";
-import { Panel, Pill, Stat } from "../ui";
+import { Pager, pageParam, Panel, Pill, Stat } from "../ui";
 import { guessEnglish } from "@/lib/importer/local";
 
 export const metadata = { title: "Import · Admin", robots: { index: false } };
@@ -53,6 +56,8 @@ const byNewest = (a: ImportItem, b: ImportItem) =>
   (b.publishedAt ?? "").localeCompare(a.publishedAt ?? "");
 const PER_PAGE = 50;
 const GROUPS_PER_PAGE = 20;
+/** Recently added and skipped uploads, per page. */
+const LIST_PER_PAGE = 40;
 const WOULD_ADD = "Review-only channel";
 const WALKED = "Numbered straight through";
 const VIEWS = {
@@ -74,29 +79,63 @@ async function Importer({
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) =>
     (Array.isArray(v) ? v[0] : v) ?? "";
-  const [s, settings, lastRecheck, sources, instant, subs] = await Promise.all([
-    readImports(),
-    readSettings(),
+  // Only the review queue is read whole (it's grouped and filtered here); everything else is a count from the
+  // database or one page of a list. There are 35,000+ items, mostly added or skipped.
+  const settings = await readSettings();
+  const seenAt = settings.seenAt;
+  const STATUSES = ["added", "pending", "waiting", "skipped"] as const;
+  const addedPage = pageParam(sp.added);
+  const skippedPage = pageParam(sp.skipped);
+  const [
+    s,
+    lastRecheck,
+    sources,
+    instant,
+    subs,
+    pendingAll,
+    waiting,
+    added,
+    skipped,
+    newAdded,
+    newAddedCount,
+    channelCounts,
+  ] = await Promise.all([
+    readRuns(),
     readLastRecheck(),
-    allSources().catch(() => []),
+    slimSources().catch(() => []),
     readInstant(),
     readSubscriptions(IMPORT_CHANNELS.map((c) => c.id)),
+    allItemsWith("pending"),
+    listItems("waiting", 40),
+    listItems("added", LIST_PER_PAGE, null, (addedPage - 1) * LIST_PER_PAGE),
+    listItems("skipped", LIST_PER_PAGE, null, (skippedPage - 1) * LIST_PER_PAGE),
+    listItems("added", 30, seenAt),
+    countItems("added", { since: seenAt }),
+    Promise.all(
+      IMPORT_CHANNELS.map(async (c) => {
+        const n = await Promise.all(STATUSES.map((st) => countItems(st, { channel: c.id })));
+        return [c.id, Object.fromEntries(STATUSES.map((st, k) => [st, n[k]]))] as const;
+      }),
+    ),
   ]);
-  const items = Object.values(s.items);
-  const of = (st: ImportItem["status"]) =>
-    items.filter((i) => i.status === st).sort(byNewest);
-  const pending = of("pending");
-  const waiting = of("waiting");
-  const added = of("added");
-  const skipped = of("skipped");
+  const counts = new Map(channelCounts);
+  const total = (st: (typeof STATUSES)[number]) =>
+    channelCounts.reduce((n, [, c]) => n + c[st], 0);
+  const pending = pendingAll.sort(byNewest);
   const key = hasYoutubeKey();
   const lastRun = s.runs.at(-1);
   const channel = (id: string) =>
     IMPORT_CHANNELS.find((c) => c.id === id)?.name ?? id;
-  const seenAt = settings.seenAt;
   const isNew = (i: ImportItem) => !seenAt || i.updatedAt > seenAt;
-  const newAdded = added.filter(isNew);
   const newPending = pending.filter(isNew);
+  const listHref = (k: "added" | "skipped", n: number) => {
+    const u = new URLSearchParams();
+    for (const [name, v] of Object.entries(sp))
+      if (typeof v === "string" && name !== k) u.set(name, v);
+    if (n > 1) u.set(k, String(n));
+    const qs = u.toString();
+    return `/admin/import${qs ? `?${qs}` : ""}#${k}`;
+  };
 
   // ── review list: filter by channel and kind, 50 per page ──
   const chFilter = one(sp.channel);
@@ -186,9 +225,8 @@ async function Importer({
   };
 
   // ── servers from two or more channels for the same episode ──
-  const titleOf = new Map<number, string>();
-  for (const i of items)
-    if (i.mediaId && i.showTitle) titleOf.set(i.mediaId, i.showTitle);
+  const names = await pageNames([...new Set(sources.map((r) => r.media_id))]).catch(() => new Map());
+  const titleOf = new Map<number, string>([...names].map(([id, v]) => [id, v.name]));
   const byEpisode = new Map<string, typeof sources>();
   for (const r of sources.filter((r) => r.provider === "youtube")) {
     const k = `${r.media_id}:${r.episode}`;
@@ -248,9 +286,8 @@ async function Importer({
             </thead>
             <tbody className="text-mist/70">
               {IMPORT_CHANNELS.map((c) => {
-                const mine = items.filter((i) => i.channelId === c.id);
-                const n = (st: ImportItem["status"]) =>
-                  mine.filter((i) => i.status === st).length;
+                const n = (st: (typeof STATUSES)[number]) =>
+                  counts.get(c.id)?.[st] ?? 0;
                 const last = lastRun?.channels?.find((x) => x.id === c.id);
                 return (
                   <tr key={c.id} className="border-t border-white/[0.06]">
@@ -315,15 +352,15 @@ async function Importer({
         <Stat
           label="New since last visit"
           value={
-            <span className={newAdded.length ? "text-jade" : undefined}>
-              {newAdded.length}
+            <span className={newAddedCount ? "text-jade" : undefined}>
+              {newAddedCount}
             </span>
           }
           note={`episodes added · ${newPending.length} new to review`}
         />
         <Stat
           label="Added"
-          value={added.length}
+          value={total("added")}
           note="Episodes now playing"
           href="/admin/servers"
         />
@@ -337,19 +374,19 @@ async function Importer({
         />
         <Stat
           label="Waiting"
-          value={waiting.length}
+          value={total("waiting")}
           note="Private, not embeddable or blocked: retried"
         />
         <Stat
           label="Skipped"
-          value={skipped.length}
+          value={total("skipped")}
           note="Trailers, previews, compilations"
         />
       </div>
 
       {newAdded.length > 0 && (
         <Panel
-          title={`New episodes since your last visit (${newAdded.length})`}
+          title={`New episodes since your last visit (${newAddedCount})`}
         >
           <List
             items={newAdded.slice(0, 30)}
@@ -612,7 +649,7 @@ async function Importer({
               <ul className="space-y-1">
                 {Object.entries(settings.autoPublish).map(([k, media]) => {
                   const [chId] = k.split(":");
-                  const sample = items.find(
+                  const sample = pending.find(
                     (i) =>
                       i.channelId === chId &&
                       i.name &&
@@ -786,19 +823,31 @@ async function Importer({
       </Panel>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Panel title="Recently added">
-          <List
-            items={added.slice(0, 40)}
-            note={(i) =>
-              `${i.showTitle ?? `#${i.mediaId}`} · ep ${i.episode}${i.reason ? ` · ${i.reason}` : ""}`
-            }
-          />
-        </Panel>
+        <div id="added">
+          <Panel title={`Recently added (${total("added").toLocaleString("en-GB")})`}>
+            <List
+              items={added}
+              note={(i) =>
+                `${i.showTitle ?? `#${i.mediaId}`} · ep ${i.episode}${i.reason ? ` · ${i.reason}` : ""}`
+              }
+            />
+            <Pager
+              page={addedPage}
+              pages={Math.max(1, Math.ceil(total("added") / LIST_PER_PAGE))}
+              href={(n) => listHref("added", n)}
+            />
+          </Panel>
+        </div>
         <Panel
           title="Waiting"
           desc="Retried on every run: private, members-only first, embedding off, premiere not started, or blocked everywhere."
         >
-          <List items={waiting.slice(0, 40)} note={(i) => i.reason ?? ""} />
+          <List items={waiting} note={(i) => i.reason ?? ""} />
+          {total("waiting") > waiting.length && (
+            <p className="mt-2 text-xs text-mist/45">
+              Newest {waiting.length} of {total("waiting")}.
+            </p>
+          )}
         </Panel>
       </div>
 
@@ -843,12 +892,17 @@ async function Importer({
         )}
       </Panel>
 
-      <details className="glass rounded-2xl p-5">
+      <details id="skipped" className="glass rounded-2xl p-5" open={skippedPage > 1}>
         <summary className="cursor-pointer font-display text-xl font-bold text-white">
-          Skipped uploads ({skipped.length})
+          Skipped uploads ({total("skipped").toLocaleString("en-GB")})
         </summary>
         <div className="mt-4">
-          <List items={skipped.slice(0, 100)} note={(i) => i.reason ?? ""} />
+          <List items={skipped} note={(i) => i.reason ?? ""} />
+          <Pager
+            page={skippedPage}
+            pages={Math.max(1, Math.ceil(total("skipped") / LIST_PER_PAGE))}
+            href={(n) => listHref("skipped", n)}
+          />
         </div>
       </details>
     </div>
