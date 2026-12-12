@@ -2,6 +2,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { requireAdmin } from "@/lib/auth";
 import { waitingPages } from "@/lib/model/link";
+import { checkConsistency, type ConsistencyReport } from "@/lib/model/consistency";
+import { FixModelLinksButton } from "../forms";
 import { buildProposal, type ProposedShow } from "@/lib/model/propose";
 import { Cover, Panel, Pill, Stat } from "../ui";
 
@@ -10,7 +12,7 @@ export const metadata = { title: "Shows & seasons · Admin", robots: { index: fa
 export const maxDuration = 300;
 
 /**
- * Data model step 2: review the proposed shows and seasons. READ-ONLY: nothing is saved from here yet.
+ * Data model step 2: review the proposed shows and seasons (read-only), and step 7: the episode links check.
  * See docs/data-model-plan.md.
  */
 export default function ModelPage({ searchParams }: { searchParams: Promise<{ view?: string; q?: string }> }) {
@@ -35,7 +37,11 @@ async function Model({ searchParams }: { searchParams: Promise<{ view?: string; 
   const sp = await searchParams;
   const view: View = sp.view && Object.hasOwn(VIEWS, sp.view) ? (sp.view as View) : "flagged";
   const q = (sp.q ?? "").trim().toLowerCase().slice(0, 100);
-  const [p, waiting] = await Promise.all([buildProposal(), waitingPages().catch(() => null)]);
+  const [p, waiting, check] = await Promise.all([
+    buildProposal(),
+    waitingPages().catch(() => null),
+    checkConsistency().catch(() => null),
+  ]);
 
   const shown = p.shows.filter((s) => {
     if (q && !matches(s, q)) return false;
@@ -83,6 +89,8 @@ async function Model({ searchParams }: { searchParams: Promise<{ view?: string; 
           </ul>
         )}
       </Panel>
+
+      <ConsistencyPanel report={check} />
 
       <div className="flex flex-wrap items-center gap-2">
         {(Object.keys(VIEWS) as View[]).map((v) => (
@@ -195,5 +203,73 @@ function ShowCard({ show: s }: { show: ProposedShow }) {
         </div>
       </div>
     </li>
+  );
+}
+
+const MISMATCH = {
+  "wrong-season": "Linked to another page's episode",
+  "wrong-number": "Linked to another episode number",
+  "no-page": "Page isn't in the model",
+} as const;
+
+/** Step 7: the old columns (page id + episode) must keep agreeing with episode_id. */
+function ConsistencyPanel({ report: r }: { report: ConsistencyReport | null }) {
+  return (
+    <Panel
+      title="Episode links check"
+      desc="Each video's page id and episode number (what the site plays from) against the episode it's linked to in the shows model."
+    >
+      {r == null ? (
+        <p className="text-sm text-gold">Couldn&apos;t read the video rows just now.</p>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-mist/70">
+            {r.linked.toLocaleString("en-GB")} linked videos checked
+            {r.unlinked ? `, ${r.unlinked} not linked yet` : ""}.{" "}
+            {r.mismatches.length === 0 ? (
+              <span className="text-jade">All agree.</span>
+            ) : (
+              <span className="text-gold">
+                {r.mismatches.length} {r.mismatches.length === 1 ? "disagrees" : "disagree"}.
+              </span>
+            )}
+          </p>
+          {r.mismatches.length > 0 && (
+            <>
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs text-mist/45">
+                  <tr>
+                    <th className="py-1 pr-3 font-normal">Page · episode</th>
+                    <th className="py-1 pr-3 font-normal">Problem</th>
+                    <th className="py-1 pr-3 font-normal">Linked to</th>
+                    <th className="py-1 font-normal">Should be in season</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {r.mismatches.slice(0, 100).map((m) => (
+                    <tr key={m.id} className="border-t border-white/5">
+                      <td className="py-1 pr-3">
+                        <Link href={`/anime/${m.mediaId}`} className="text-white hover:text-jade">
+                          #{m.mediaId} · ep {m.episode}
+                        </Link>
+                      </td>
+                      <td className="py-1 pr-3">
+                        <Pill tone="gold">{MISMATCH[m.kind]}</Pill>
+                      </td>
+                      <td className="py-1 pr-3 text-mist/60">
+                        season {m.linkedSeason ?? "?"} · ep {m.linkedNumber ?? "?"}
+                      </td>
+                      <td className="py-1 text-mist/60">{m.expectedSeason ?? "none"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {r.mismatches.length > 100 && <p className="text-sm text-mist/55">First 100 shown.</p>}
+              <FixModelLinksButton count={r.mismatches.length} />
+            </>
+          )}
+        </div>
+      )}
+    </Panel>
   );
 }

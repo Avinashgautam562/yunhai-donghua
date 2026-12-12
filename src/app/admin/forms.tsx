@@ -26,6 +26,7 @@ import {
   updateLocalShow,
   moveLocalShow,
   linkBangumi,
+  fixModelLinks,
 } from "./actions";
 import type { LocalShow } from "@/lib/local-shows";
 
@@ -934,5 +935,23 @@ export function LocalShowEditor({ show }: { show: LocalShow }) {
         <Message state={moveState} />
       </form>
     </div>
+  );
+}
+
+/** Data model step 7: re-link the videos the consistency check lists. */
+export function FixModelLinksButton({ count }: { count: number }) {
+  const [state, action, pending] = useActionState(fixModelLinks, null);
+  return (
+    <form action={action} className="space-y-2">
+      <input type="hidden" name="count" value={count} />
+      <button
+        disabled={pending}
+        title="Clears these videos' episode link and links them again from their page id and episode number. What visitors see doesn't change."
+        className="rounded-lg border border-gold/40 px-3 py-2 text-xs text-gold hover:text-white disabled:opacity-60"
+      >
+        {pending ? "Re-linking…" : `Re-link these ${count} ${count === 1 ? "video" : "videos"}`}
+      </button>
+      <Message state={state} />
+    </form>
   );
 }

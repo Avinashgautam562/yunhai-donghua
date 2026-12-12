@@ -720,3 +720,31 @@ export async function moveLocalShow(
   if (r.ok) redirect(`/admin/show/${to}`);
   return r;
 }
+
+/** Data model step 7: re-link the video rows whose episode_id disagrees with their page id + episode number. */
+export async function fixModelLinks(
+  _: FormState,
+  form: FormData,
+): Promise<FormState> {
+  await requireAdmin();
+  const { checkConsistency, unlinkRows } = await import("@/lib/model/consistency");
+  const seen = Number(form.get("count"));
+  const r = await checkConsistency();
+  if (!r.mismatches.length) {
+    refresh();
+    return { ok: "Nothing to fix: every linked video agrees." };
+  }
+  // the admin confirmed a list; if it has changed since, show the new one first
+  if (r.mismatches.length !== seen) {
+    refresh();
+    return { error: `The list changed (${seen} → ${r.mismatches.length}). Look again, then fix.` };
+  }
+  const cleared = await unlinkRows(r.mismatches);
+  const l = await linkEpisodes();
+  refresh();
+  if (l.error) return { error: `Cleared ${cleared} links, but re-linking failed: ${l.error}` };
+  const waiting = l.waiting.reduce((n, w) => n + w.rows, 0);
+  return {
+    ok: `Re-linked ${l.linked} of ${cleared} videos${l.newEpisodes ? ` (${l.newEpisodes} new episodes)` : ""}${waiting ? `; ${waiting} wait for their page to join the model` : ""}.`,
+  };
+}
