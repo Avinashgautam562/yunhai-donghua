@@ -267,7 +267,8 @@ export async function pageNames(ids: number[]): Promise<Map<number, PageName>> {
         ? r.number && r.number > 1
           ? `Season ${r.number}`
           : ""
-        : (r.title ?? "").replace(zhRoot, "").trim() || r.kind;
+        : // the arc's own name: the show's Chinese name and any joining 之/·/: left after it are dropped
+          (r.title ?? "").replace(zhRoot, "").replace(/^[\s之·・:：\-–—]+/u, "").trim() || r.kind;
     const name = part ? `${show} · ${part}` : show;
     const id = r.anilist_id ?? r.local_id;
     if (id) out.set(id, { name, cover: r.shows?.poster_url ?? null });
