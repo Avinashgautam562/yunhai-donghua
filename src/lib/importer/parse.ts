@@ -12,7 +12,7 @@ export type ParsedTitle =
 
 // trailers, highlights, Shorts, behind-the-scenes, compilations, music…
 const NOT_EPISODE =
-  /预告|花絮|看点|精彩|片段|应援|特辑|配音|合集|幕后|主题曲|片头|片尾|名场面|混剪|trailer|preview|highlight|teaser|recap|compilation|#shorts|\bshorts\b|\b(pv|op|ed|mv|clip|cut)\b|\bfull\b|EP\s?\d+\s?[-~–—]\s?\d+|第\s*\d+\s*[-~–—]\s*\d+\s*[话話集]/i;
+  /预告|花絮|看点|精彩|片段|应援|特辑|配音|合集|幕后|主题曲|片头|片尾|名场面|混剪|trailer|preview|highlight|teaser|recap|compilation|#shorts|\bshorts\b|\b(pv|op|ed|mv|clip|cut)\b|\bfull\b|EP\s?\d+\s?[-~–—]{1,2}\s?(?:EP\s?)?\d+|第\s*\d+\s*[-~–—]{1,2}\s*\d+\s*[话話集]/i;
 
 const EPISODE = [
   /第\s*(\d{1,4})\s*[话話集]/,
