@@ -14,10 +14,13 @@ import { STORE_TAG, updateStore } from "@/lib/store";
 import { adminDb, sourcesAdminEnabled, SOURCES_TAG, type SourceRow } from "@/lib/sources";
 import { adapterFor, AVAILABILITY_TAG } from "@/lib/providers";
 import { checkSources, getUser } from "@/lib/admin-data";
-import { runImport, saveImported, shiftKey } from "@/lib/importer";
+import { hasYoutubeKey, runImport, saveImported, shiftKey } from "@/lib/importer";
+import { videoDetails } from "@/lib/importer/youtube-api";
 import { IMPORT_CHANNELS } from "@/lib/importer/channels";
 import { parseTitleFor } from "@/lib/importer/parse";
 import {
+  allItemsWith,
+  markPendingAdded,
   readImports,
   readSettings,
   updateImports,
@@ -549,6 +552,66 @@ export async function approveShownImports(
   return failed.length
     ? {
         error: `${msg} Not added: ${failed.slice(0, 5).join("; ")}${failed.length > 5 ? ` … +${failed.length - 5}` : ""}`,
+      }
+    : { ok: msg };
+}
+
+/**
+ * Approve every review item sent (the whole filtered queue, not just one page) that has a show and an episode.
+ * Items without a show are left in review. Each one still goes through the same checks as a single approval.
+ * Stops after about 4 minutes; what's left stays in review for another click.
+ */
+export async function approveAllImports(
+  _: ImportFormState,
+  form: FormData,
+): Promise<ImportFormState> {
+  await requireAdmin();
+  const want = new Set(form.getAll("video").map(String).slice(0, 1000));
+  const items = (await allItemsWith("pending")).filter(
+    (i) => want.has(i.videoId) && i.mediaId && i.episode,
+  );
+  if (!items.length) return { error: "Nothing to approve: these have no show or episode yet, or were already handled." };
+  const started = Date.now();
+  let added = 0;
+  let dup = 0;
+  let left = 0;
+  const failed: string[] = [];
+  const done: string[] = [];
+  for (let c = 0; c < items.length; c += 50) {
+    if (Date.now() - started > 240_000) {
+      left = items.length - c;
+      break;
+    }
+    const chunk = items.slice(c, c + 50);
+    let details: Awaited<ReturnType<typeof videoDetails>> | null = null;
+    if (hasYoutubeKey())
+      details = await videoDetails(chunk.map((i) => i.videoId)).catch(() => null);
+    for (const it of chunk) {
+      const saved = await saveImported(
+        it,
+        it.mediaId!,
+        it.episode!,
+        details ? (details.get(it.videoId) ?? null) : undefined,
+      );
+      if (typeof saved === "object") {
+        failed.push(`${it.showTitle ?? it.mediaId} ep ${it.episode}: ${saved.error}`);
+        continue;
+      }
+      if (saved === "added") added++;
+      else dup++;
+      done.push(it.videoId);
+    }
+  }
+  await markPendingAdded(done);
+  if (added) {
+    await linkEpisodes();
+    updateTag(SOURCES_TAG);
+  }
+  refresh();
+  const msg = `${added} added${dup ? `, ${dup} were already servers` : ""}${left ? `. ${left} not done yet (time limit): click again` : ""}.`;
+  return failed.length
+    ? {
+        error: `${msg} Not added (${failed.length}): ${failed.slice(0, 5).join("; ")}${failed.length > 5 ? ` … +${failed.length - 5}` : ""}`,
       }
     : { ok: msg };
 }

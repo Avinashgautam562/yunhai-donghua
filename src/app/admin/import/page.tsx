@@ -27,6 +27,7 @@ import { normName, parseTitleFor } from "@/lib/importer/parse";
 import {
   ApproveImportForm,
   ApproveShownButton,
+  ApproveAllButton,
   GroupApproveForms,
   MakeLocalShowForm,
   SubscribeAlertsButton,
@@ -54,6 +55,8 @@ const stillValid = (until: string) => Date.parse(until) > Date.now();
 const yt = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 const byNewest = (a: ImportItem, b: ImportItem) =>
   (b.publishedAt ?? "").localeCompare(a.publishedAt ?? "");
+/** "Approve all" adds up to a few hundred videos in one go. */
+export const maxDuration = 300;
 const PER_PAGE = 50;
 const GROUPS_PER_PAGE = 20;
 /** Recently added and skipped uploads, per page. */
@@ -443,7 +446,11 @@ async function Importer({
             </Link>
           ))}
         </div>
-        <div className="mb-3">
+        <div className="mb-3 space-y-2">
+          <ApproveAllButton
+            videoIds={filtered.filter((i) => i.mediaId && i.episode).map((i) => i.videoId)}
+            noShow={filtered.filter((i) => !(i.mediaId && i.episode)).length}
+          />
           <ApproveShownButton
             walked={view === "walk"}
             videoIds={shown

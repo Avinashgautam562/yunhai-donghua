@@ -418,6 +418,22 @@ export async function allItemsWith(status: ItemStatus): Promise<ImportItem[]> {
   }
 }
 
+/** Mark these review items as added (only those still pending). Returns how many changed. */
+export async function markPendingAdded(ids: string[]): Promise<number> {
+  let n = 0;
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await adminDb()
+      .from("import_items")
+      .update({ status: "added", reason: null, updated_at: new Date().toISOString() })
+      .in("video_id", ids.slice(i, i + 200))
+      .eq("status", "pending")
+      .select("video_id");
+    if (error) throw new Error(`import_items: ${error.message}`);
+    n += data.length;
+  }
+  return n;
+}
+
 /** The import runs log (last 20) and the channels whose back catalogue was read. */
 export async function readRuns(): Promise<{ runs: ImportRun[]; fullyImported: string[] }> {
   const [runs, full] = await Promise.all([metaGet<ImportRun[]>("runs"), metaGet<string[]>("fully_imported")]);

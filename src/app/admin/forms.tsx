@@ -18,6 +18,7 @@ import {
   runImportNow,
   approveImport,
   approveShownImports,
+  approveAllImports,
   approveGroup,
   subscribeAlertsNow,
   recheckNow,
@@ -589,6 +590,64 @@ export function ApproveShownButton({
             ? `Approve all ${videoIds.length} shown (worked-out numbers: spot-check a few first)`
             : `Approve all ${videoIds.length} “would add” matches shown`}
       </button>
+      {state?.ok && <p className="text-xs text-jade">{state.ok}</p>}
+      {state?.error && <p className="text-xs text-gold">{state.error}</p>}
+    </form>
+  );
+}
+
+/**
+ * Approve the whole filtered review queue (every page) at once. Two clicks: the first asks to confirm.
+ * Uploads with no show guessed can't be added and stay in review.
+ */
+export function ApproveAllButton({ videoIds, noShow }: { videoIds: string[]; noShow: number }) {
+  const [state, action, pending] = useActionState(approveAllImports, null);
+  const [armed, setArmed] = useState(false);
+  if (!videoIds.length && !state) return null;
+  return (
+    <form
+      action={action}
+      onSubmit={(e) => {
+        if (!armed) {
+          e.preventDefault();
+          setArmed(true);
+        } else setArmed(false);
+      }}
+      className="space-y-1"
+    >
+      {videoIds.map((v) => (
+        <input key={v} type="hidden" name="video" value={v} />
+      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        {videoIds.length > 0 && (
+          <button
+            disabled={pending}
+            className={`rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-60 ${
+              armed ? "bg-gold text-ink" : "border border-jade/50 text-jade hover:bg-jade hover:text-ink"
+            }`}
+          >
+            {pending
+              ? `Adding ${videoIds.length}… (can take a few minutes)`
+              : armed
+                ? `Click again to add all ${videoIds.length} as guessed`
+                : `Approve all ${videoIds.length} with a show and episode (every page)`}
+          </button>
+        )}
+        {armed && !pending && (
+          <button
+            type="button"
+            onClick={() => setArmed(false)}
+            className="text-xs text-mist/60 hover:text-white"
+          >
+            Cancel
+          </button>
+        )}
+      </div>
+      {noShow > 0 && (
+        <p className="text-[11px] text-mist/45">
+          {noShow} {noShow === 1 ? "upload has" : "uploads have"} no show on Yunhai yet and will stay in review.
+        </p>
+      )}
       {state?.ok && <p className="text-xs text-jade">{state.ok}</p>}
       {state?.error && <p className="text-xs text-gold">{state.error}</p>}
     </form>
