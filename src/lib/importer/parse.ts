@@ -206,9 +206,27 @@ function parseIqiyi(title: string): ParsedTitle {
   const headline = (s: string) =>
     /[！!？?，,。…“”"\s]|\p{Extended_Pictographic}/u.test(s) || s.length > 12;
   if (after && HAN.test(after) && !headline(after) && (!name || headline(name))) name = after;
+  // "headline | EP20 百炼飞升录 | 爱奇艺国漫": the name follows the number (a subtitle would follow "：")
+  const trailing = segs[at].match(/(?:EP\.?\s*\d+|第.+?[话話集])\s+([\p{Script=Han}\d]{2,20})$/iu)?.[1];
+  if (trailing && (!name || headline(name))) name = trailing;
   if (!name)
     name = segs[at].replace(/\s*(EP\.?\s*\d+|第.+?[话話集]).*$/i, "").trim();
-  name = name.replace(/[《》]/g, "").trim(); // some uploads write 《name》 | EP1
+  // "《家道中二》火热开播！…": a 《name》 inside a headline is the show
+  const book = name.match(/《([^》]{1,40})》/)?.[1]?.trim();
+  if (book && HAN.test(book)) name = book;
+  // "💕情人节快乐！万域之王": a greeting, then the name after the last ！ or emoji
+  if (/[！!]|\p{Extended_Pictographic}/u.test(name) && !/[！!？?。…]\s*$/.test(name)) {
+    const tail = name
+      .split(/[！!]|\p{Extended_Pictographic}/u)
+      .at(-1)
+      ?.replace(/[\u200b\ufe0f]/g, "")
+      .trim();
+    if (tail && HAN.test(tail) && tail.length >= 2 && tail.length <= 12 && !headline(tail)) name = tail;
+  }
+  name = name
+    .replace(/[《》]/g, "") // some uploads write 《name》 | EP1
+    .replace(/\s*\d{1,2}\s*[-~–—]\s*\d{1,2}\s*季$/, "") // "一世独尊2-5季": a range of seasons, not one
+    .trim();
   if (!name || !HAN.test(name))
     return { kind: "skip", reason: "No show name in the title" };
   return {
