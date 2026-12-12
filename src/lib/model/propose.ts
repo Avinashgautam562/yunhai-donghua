@@ -2,7 +2,7 @@ import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { gql } from "../anilist";
 import { englishSeason, normName } from "../importer/parse";
-import { getLocalShows } from "../local-shows";
+import { getLocalShows, type LocalShow } from "../local-shows";
 import { initialsOf } from "../pinyin";
 import { getSourceIndex, SOURCES_TAG } from "../sources";
 
@@ -237,7 +237,7 @@ function seasonMarker(e: Entry, root: string): number | null {
   return s.season > 1 ? s.season : null;
 }
 
-const slugify = (s: string) =>
+export const slugify = (s: string) =>
   s
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -538,8 +538,8 @@ function aliasesOf(part: Entry[], root: string): ProposedShow["aliases"] {
   return out;
 }
 
-function proposeLocal(
-  l: Awaited<ReturnType<typeof getLocalShows>>[number],
+export function proposeLocal(
+  l: LocalShow,
   index: Record<number, { episode: number }[]>,
 ): ProposedShow {
   const b = l.bangumi ?? null;

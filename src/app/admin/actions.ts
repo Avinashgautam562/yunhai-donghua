@@ -29,6 +29,7 @@ import { subscribeAll } from "@/lib/importer/websub";
 import { approveGroupCore, groupItems, titleFor } from "@/lib/importer/approve";
 import { notifyNewEpisodes } from "@/lib/push";
 import { linkEpisodes } from "@/lib/model/link";
+import { MODEL_TAG } from "@/lib/model/read";
 import { normName } from "@/lib/importer/parse";
 import { PROVIDER_META } from "@/lib/providers/meta";
 
@@ -664,6 +665,7 @@ export async function createLocalShow(
     },
   );
   updateTag(SOURCES_TAG);
+  updateTag(MODEL_TAG); // the page is a show of its own now
   refresh();
   return r;
 }
