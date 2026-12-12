@@ -4,15 +4,14 @@ import { Suspense } from "react";
 import { requireAdmin, adminEmails } from "@/lib/auth";
 import {
   adminDataEnabled,
-  allBookmarks,
-  allHistory,
   daysAgo,
   listUsers,
+  ownersOf,
   relative,
   shortDate,
 } from "@/lib/admin-data";
 import { inputCls } from "../forms";
-import { Panel, Pill, SetupNote, Stat } from "../ui";
+import { Pager, pageParam, Panel, Pill, SetupNote, Stat } from "../ui";
 
 export const metadata = { title: "Users · Admin", robots: { index: false } };
 
@@ -25,6 +24,8 @@ export default function UsersPage(props: PageProps<"/admin/users">) {
     </main>
   );
 }
+
+const PER_PAGE = 50;
 
 const SORTS = {
   new: "Newest",
@@ -52,7 +53,7 @@ async function Users({
 
   let data;
   try {
-    data = await Promise.all([listUsers(), allBookmarks(), allHistory()]);
+    data = await Promise.all([listUsers(), ownersOf("bookmarks"), ownersOf("watch_history")]);
   } catch (e) {
     return <SetupNote error={e} />;
   }
@@ -82,6 +83,17 @@ async function Users({
             ((nB[a.id] ?? 0) + (nH[a.id] ?? 0))
           : b.createdAt.localeCompare(a.createdAt),
     );
+  const pages = Math.max(1, Math.ceil(shown.length / PER_PAGE));
+  const page = pageParam(sp.page, pages);
+  const onPage = shown.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+  const href = (n: number) => {
+    const u = new URLSearchParams();
+    if (q) u.set("q", q);
+    if (sort !== "new") u.set("sort", sort);
+    if (n > 1) u.set("page", String(n));
+    const qs = u.toString();
+    return `/admin/users${qs ? `?${qs}` : ""}`;
+  };
 
   return (
     <div className="space-y-6">
@@ -141,7 +153,7 @@ async function Users({
               </tr>
             </thead>
             <tbody>
-              {shown.map((u) => (
+              {onPage.map((u) => (
                 <tr
                   key={u.id}
                   className="border-b border-white/[0.04] hover:bg-white/[0.02]"
@@ -187,6 +199,7 @@ async function Users({
             </p>
           )}
         </div>
+        <Pager page={page} pages={pages} href={href} />
       </Panel>
     </div>
   );

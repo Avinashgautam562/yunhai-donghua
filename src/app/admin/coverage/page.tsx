@@ -6,19 +6,22 @@ import { titleOf } from "@/lib/format";
 import { getStore, nowSeconds, type Store } from "@/lib/store";
 import {
   adminDataEnabled,
-  allSources,
   getMediaMany,
   ranges,
+  slimSources,
+  type SlimSource,
 } from "@/lib/admin-data";
-import { Cover, Panel, Pill, Stat } from "../ui";
+import { Cover, Pager, pageParam, Panel, Pill, Stat } from "../ui";
 
 export const metadata = { title: "Coverage · Admin", robots: { index: false } };
 
-export default function CoveragePage() {
+const PER_PAGE = 30;
+
+export default function CoveragePage(props: PageProps<"/admin/coverage">) {
   return (
     <main className="mx-auto mt-8 max-w-[1100px] px-3 sm:px-6">
       <Suspense fallback={<p className="text-mist/50">Loading…</p>}>
-        <Coverage />
+        <Coverage searchParams={props.searchParams} />
       </Suspense>
     </main>
   );
@@ -39,14 +42,19 @@ function latestAired(m: Media, store: Store, now: number): number | null {
   return null;
 }
 
-async function Coverage() {
+async function Coverage({
+  searchParams,
+}: {
+  searchParams: PageProps<"/admin/coverage">["searchParams"];
+}) {
   await requireAdmin();
+  const sp = await searchParams;
   if (!adminDataEnabled)
     return (
       <p className="text-gold">Add SUPABASE_SECRET_KEY to .env.local first.</p>
     );
   const [sources, store, home] = await Promise.all([
-    allSources(),
+    slimSources(),
     getStore(),
     getHomeData(),
   ]);
@@ -63,10 +71,16 @@ async function Coverage() {
   ];
   const media = await getMediaMany(ids);
   const now = nowSeconds();
+  const byShow = new Map<number, SlimSource[]>();
+  for (const s of sources) {
+    const list = byShow.get(s.media_id);
+    if (list) list.push(s);
+    else byShow.set(s.media_id, [s]);
+  }
 
   const rows = [...media.values()].map((m) => {
     const offset = store.shows[m.id]?.offset ?? 0;
-    const mine = sources.filter((s) => s.media_id === m.id);
+    const mine = byShow.get(m.id) ?? [];
     const on = new Set(mine.filter((s) => s.is_active).map((s) => s.episode));
     const offOnly = new Set(
       mine
@@ -108,6 +122,9 @@ async function Coverage() {
     .sort((a, b) => (b.m.popularity ?? 0) - (a.m.popularity ?? 0));
 
   const totalMissing = mine.reduce((n, r) => n + r.missing.length, 0);
+  const pages = Math.max(1, Math.ceil(mine.length / PER_PAGE));
+  const page = pageParam(sp.page, pages);
+  const shown = mine.slice((page - 1) * PER_PAGE, page * PER_PAGE);
   const complete = mine.filter((r) => r.aired && !r.missing.length).length;
 
   return (
@@ -141,7 +158,7 @@ async function Coverage() {
       >
         {mine.length ? (
           <ul className="space-y-2">
-            {mine.map((r) => {
+            {shown.map((r) => {
               const next = r.missing.at(-1);
               const pct = r.aired
                 ? Math.round((r.covered / r.aired) * 100)
@@ -209,6 +226,11 @@ async function Coverage() {
             No servers yet. Start with a show below.
           </p>
         )}
+        <Pager
+          page={page}
+          pages={pages}
+          href={(n) => (n > 1 ? `/admin/coverage?page=${n}` : "/admin/coverage")}
+        />
       </Panel>
 
       <Panel
