@@ -171,3 +171,37 @@ export function SetupNote({ error }: { error: unknown }) {
     </p>
   );
 }
+
+/** "← Previous · Page 2 of 9 · Next →" for a list split into pages. `href(n)` gives page n's address. */
+export function Pager({
+  page,
+  pages,
+  href,
+}: {
+  page: number;
+  pages: number;
+  href: (page: number) => string;
+}) {
+  if (pages <= 1) return null;
+  return (
+    <nav aria-label="Pages" className="mt-4 flex items-center gap-3 text-xs text-mist/60">
+      {page > 1 && (
+        <Link href={href(page - 1)} className="hover:text-jade">
+          ← Previous
+        </Link>
+      )}
+      <span>
+        Page {page} of {pages}
+      </span>
+      {page < pages && (
+        <Link href={href(page + 1)} className="hover:text-jade">
+          Next →
+        </Link>
+      )}
+    </nav>
+  );
+}
+
+/** The page number asked for in the address, kept between 1 and `pages`. */
+export const pageParam = (v: unknown, pages = Infinity) =>
+  Math.min(Math.max(1, pages), Math.max(1, Math.floor(Number(Array.isArray(v) ? v[0] : v)) || 1));

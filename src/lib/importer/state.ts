@@ -366,3 +366,60 @@ export function updateImports<T>(
   queue = run.catch(() => {});
   return run;
 }
+
+// ── light reads for the admin pages (counts and short lists instead of every item) ──
+
+const ITEM_COLS =
+  "video_id,channel_id,title,published_at,status,reason,name,episode,language,media_id,show_title,updated_at";
+
+/** How many items have this status (optionally: of one channel, or changed after `since`). */
+export async function countItems(
+  status: ItemStatus,
+  opts: { channel?: string; since?: string | null } = {},
+): Promise<number> {
+  let q = adminDb().from("import_items").select("video_id", { count: "exact", head: true }).eq("status", status);
+  if (opts.channel) q = q.eq("channel_id", opts.channel);
+  if (opts.since) q = q.gt("updated_at", opts.since);
+  const { count, error } = await q;
+  if (error) throw new Error(`import_items: ${error.message}`);
+  return count ?? 0;
+}
+
+/** The newest items with this status, `limit` of them from `offset` (optionally only those changed after `since`). */
+export async function listItems(
+  status: ItemStatus,
+  limit: number,
+  since?: string | null,
+  offset = 0,
+): Promise<ImportItem[]> {
+  let q = adminDb().from("import_items").select(ITEM_COLS).eq("status", status);
+  if (since) q = q.gt("updated_at", since);
+  const { data, error } = await q
+    .order("published_at", { ascending: false, nullsFirst: false })
+    .order("video_id")
+    .range(offset, offset + limit - 1);
+  if (error) throw new Error(`import_items: ${error.message}`);
+  return (data as ItemRow[]).map(fromRow);
+}
+
+/** Every item with this status (for the review queue, which is grouped and filtered on the page). */
+export async function allItemsWith(status: ItemStatus): Promise<ImportItem[]> {
+  const out: ImportItem[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await adminDb()
+      .from("import_items")
+      .select(ITEM_COLS)
+      .eq("status", status)
+      .order("video_id")
+      .range(from, from + 999);
+    if (error) throw new Error(`import_items: ${error.message}`);
+    out.push(...(data as ItemRow[]).map(fromRow));
+    if (data.length < 1000) return out;
+  }
+}
+
+/** The import runs log (last 20) and the channels whose back catalogue was read. */
+export async function readRuns(): Promise<{ runs: ImportRun[]; fullyImported: string[] }> {
+  const [runs, full] = await Promise.all([metaGet<ImportRun[]>("runs"), metaGet<string[]>("fully_imported")]);
+  return { runs: runs ?? [], fullyImported: full ?? [] };
+}
